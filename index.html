@@ -1,0 +1,474 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Simulador de Memoria — Org. Computadoras</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=DM+Sans:wght@400;500;600;700;900&family=Share+Tech+Mono&family=Courier+Prime:ital,wght@0,400;0,700;1,400&display=swap" rel="stylesheet">
+<link id="main-stylesheet" rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+
+<!-- TOPBAR -->
+<div class="topbar">
+  <div class="topbar-brand">
+    <div class="brand-dot"></div>
+    MEM_SIM v4.0
+  </div>
+  <div class="tab-nav">
+    <button class="tab-btn active" onclick="switchTab('exercise')">Ejercicios</button>
+    <button class="tab-btn" onclick="switchTab('sandbox')">Sandbox</button>
+    <button class="tab-btn" onclick="switchTab('stepper')">▶ Paso a Paso</button>
+    <button class="tab-btn" onclick="switchTab('cpuview')">🖥 CPU Visual</button>
+    <button class="tab-btn" onclick="switchTab('ops')">Tabla de Ops</button>
+    <button class="tab-btn" onclick="switchTab('guide')">Guía Arq.</button>
+    <button class="tab-btn" onclick="switchTab('addrmodes')">0CUNS / Modos Dir.</button>
+  </div>
+  <!-- Architecture selector -->
+  <div class="arch-selector">
+    <span class="arch-label">Arq:</span>
+    <select id="arch-select" onchange="setArch(this.value)" style="font-family:var(--mono);font-size:11px;font-weight:700;background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:4px 10px;border-radius:5px;cursor:pointer;outline:none;transition:border-color 0.15s">
+      <option value="risc">RISC</option>
+      <option value="cisc">CISC</option>
+      <option value="addr0">0 dir. (Pila / Stack)</option>
+      <option value="ocuns">0CUNS (ISA educativa)</option>
+      <option value="addr1">1 dir. (Acumulador)</option>
+      <option value="addr1_5">1.5 dir. (Reg. impl.)</option>
+      <option value="addr2">2 dir. (Dos operandos)</option>
+      <option value="addr3">3 dir. (Tres operandos)</option>
+    </select>
+    <div id="arch-info-dot" style="width:8px;height:8px;border-radius:50%;background:var(--green);box-shadow:0 0 8px rgba(63,185,80,0.5);flex-shrink:0"></div>
+  </div>
+
+  <!-- Theme switcher -->
+  <div class="theme-switcher" title="Cambiar tema visual">
+    <button class="theme-arrow" onclick="themePrev()" title="Tema anterior">‹</button>
+    <span class="theme-indicator" id="theme-indicator">◼ Dark</span>
+    <button class="theme-arrow" onclick="themeNext()" title="Tema siguiente">›</button>
+  </div>
+
+  <div class="topbar-right">
+    <button class="btn btn-ghost btn-sm" onclick="switchTab('addrmodes')" style="font-size:10px;gap:4px">📋 Modos Dir.</button>
+  </div>
+</div>
+
+<!-- ARCH BANNER -->
+<div class="arch-banner risc" id="arch-banner">
+  <div class="arch-banner-dot"></div>
+  <strong>RISC</strong>
+  <span class="arch-banner-desc">— Load/Store. Solo LOAD y STORE acceden a memoria. Operaciones ALU solo entre registros. Instrucciones simples y uniformes.</span>
+</div>
+
+<div class="app-body">
+
+  <!-- ── MEMORY SIDEBAR ── -->
+  <div class="mem-sidebar">
+    <div class="sidebar-header">
+      <span class="sidebar-title">Estado del Sistema</span>
+      <div class="sidebar-controls">
+        <button class="icon-btn" title="Randomizar memoria" onclick="randomizeMem()">⟳</button>
+        <button class="icon-btn" title="Reset" onclick="resetAll()">↺</button>
+      </div>
+    </div>
+
+    <!-- Variable bindings -->
+    <div class="var-bindings" id="var-bindings">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
+        <span style="font-family:var(--mono);font-size:9px;letter-spacing:1.5px;text-transform:uppercase;color:var(--text3)">Variables</span>
+        <button class="icon-btn" title="Agregar variable" onclick="addVariable()" style="width:auto;padding:0 6px;font-size:10px;color:var(--green)">+ var</button>
+      </div>
+      <div id="var-list"></div>
+    </div>
+
+    <!-- Memory -->
+    <div class="sidebar-header" style="padding:8px 16px">
+      <span class="sidebar-title">Memoria</span>
+      <span style="font-family:var(--mono);font-size:9px;color:var(--text3)">Base 10</span>
+    </div>
+    <div class="mem-scroll">
+      <div class="mem-grid" id="mem-grid"></div>
+    </div>
+
+    <!-- Registers -->
+    <div class="reg-file">
+      <div class="reg-file-title">Registros CPU</div>
+      <div class="reg-grid" id="reg-grid"></div>
+    </div>
+
+    <!-- Stack (visible only in addr0 mode) -->
+    <div class="reg-file" id="stack-display" style="display:none;border-top:1px solid var(--border)">
+      <div class="reg-file-title" style="color:var(--pink)">Pila (Stack)</div>
+      <div id="stack-grid" style="font-family:var(--mono);font-size:11px;max-height:100px;overflow-y:auto"></div>
+    </div>
+  </div>
+
+  <!-- ── CENTER ── -->
+  <div class="center-panel">
+
+    <!-- ══ EXERCISE TAB ══ -->
+    <div class="tab-page active" id="tab-exercise">
+      <div class="exercise-wrap" id="exercise-wrap">
+        <!-- challenge card -->
+        <div class="challenge-card" id="challenge-card">
+          <div class="challenge-header">
+            <div class="challenge-title">
+              <span id="ch-title">Calculá la expresión usando instrucciones de ensamblador</span>
+              <span class="challenge-badge easy" id="ch-badge">FÁCIL</span>
+            </div>
+            <div style="display:flex;gap:6px">
+              <button class="btn btn-ghost btn-sm" onclick="showHint()">💡 Ayuda</button>
+            </div>
+          </div>
+          <div class="challenge-body">
+            <div class="progress-bar-wrap"><div class="progress-bar-fill" id="prog-bar" style="width:0%"></div></div>
+            <div class="expr-display">
+              <span id="expr-lhs" class="expr-target">resultado</span>
+              <span class="expr-eq">=</span>
+              <span id="expr-body" style="color:var(--orange)">a + b</span>
+              <span class="expr-eq">=</span>
+              <span id="expr-val" class="expr-val">?</span>
+            </div>
+            <div style="font-size:12px;color:var(--text3);margin-bottom:14px;font-family:var(--mono)" id="ch-desc">
+              Usá instrucciones de ensamblador para calcular la expresión. Las variables a, b, c son direcciones de memoria.
+            </div>
+            <div class="step-list" id="step-list"></div>
+            <div class="completion-card" id="completion-card">
+              <div class="completion-title">✓ ¡Completado!</div>
+              <div class="completion-sub" id="completion-sub"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="challenge-controls">
+        <select class="difficulty-select" id="diff-sel">
+          <option value="easy">Fácil</option>
+          <option value="med">Medio</option>
+          <option value="hard">Difícil</option>
+        </select>
+        <button class="btn btn-cyan" onclick="newChallenge()">⟳ Nuevo ejercicio</button>
+        <div style="margin-left:auto;font-family:var(--mono);font-size:11px;color:var(--text3)">
+          Resueltos: <span id="solved-count" style="color:var(--green)">0</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- ══ SANDBOX TAB ══ -->
+    <div class="tab-page" id="tab-sandbox">
+      <div class="sandbox-wrap">
+        <div class="sandbox-editor">
+          <div class="editor-toolbar">
+            <span class="editor-label">Código</span>
+            <span id="sandbox-arch-badge" style="font-family:var(--mono);font-size:9px;font-weight:700;padding:2px 8px;border-radius:10px;background:rgba(63,185,80,0.12);border:1px solid rgba(63,185,80,0.35);color:var(--green)">RISC</span>
+            <div class="ref-chips" id="ref-chips"></div>
+            <select class="presets-select" id="preset-select" onchange="loadPreset(this.value)">
+              <option value="">✦ Cargar preset...</option>
+            </select>
+            <div style="margin-left:auto;display:flex;gap:6px">
+              <button class="btn btn-ghost btn-sm" onclick="clearEditor()">Limpiar</button>
+              <button class="btn btn-cyan btn-sm" onclick="runSandbox()">▶ Ejecutar</button>
+              <button class="btn btn-orange btn-sm" onclick="explainWithAI()">✦ Explicar con IA</button>
+            </div>
+          </div>
+          <div class="editor-area-wrap">
+            <div class="line-nums" id="line-nums">1</div>
+            <textarea class="code-editor" id="code-editor" spellcheck="false"
+              placeholder="; Modo RISC activo: solo LOAD/STORE acceden a memoria
+; Las ALU ops trabajan SOLO con registros
+; Variables: a, b, c, d  |  Registros: R0-R7
+
+LOAD R1, a       ; R1 = MEM[a]
+LOAD R2, b       ; R2 = MEM[b]
+ADD  R3, R1, R2  ; R3 = R1 + R2
+STORE R3, c      ; MEM[c] = R3
+"></textarea>
+          </div>
+        </div>
+
+        <div class="sandbox-output">
+          <div class="output-header">
+            <div class="output-tabs">
+              <button class="out-tab active" onclick="switchOut('exec')">Ejecución</button>
+              <button class="out-tab" onclick="switchOut('explain')">Explicación</button>
+              <button class="out-tab" onclick="switchOut('math')">Matemática</button>
+            </div>
+            <div id="mem-access-counter" style="margin-left:12px;display:none">
+              <span class="mem-access-badge" id="mem-access-badge">
+                <span style="opacity:0.7">🔁</span>
+                <span id="mem-access-count">0</span> accesos MEM
+              </span>
+            </div>
+            <div id="ai-status" style="margin-left:auto"></div>
+          </div>
+          <div class="output-body" id="output-exec"></div>
+          <div class="output-body" id="output-explain" style="display:none"></div>
+          <div class="output-body" id="output-math" style="display:none"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ══ OPS TABLE TAB ══ -->
+    <div class="tab-page" id="tab-ops">
+      <div class="ops-wrap" id="ops-wrap">
+        <div class="arch-filter-bar">
+          <span class="filter-label">Instrucciones para:</span>
+          <span id="ops-arch-label" style="font-family:var(--mono);font-size:12px;font-weight:700;color:var(--arch-accent,var(--green))">RISC</span>
+          <span style="font-family:var(--mono);font-size:10px;color:var(--text3);margin-left:auto">Cambiá la arquitectura arriba para filtrar</span>
+        </div>
+        <div id="ops-table-content"></div>
+      </div>
+    </div>
+
+    <!-- ══ GUIDE TAB ══ -->
+    <div class="tab-page" id="tab-guide">
+      <div class="guide-wrap" id="guide-wrap">
+        <div style="font-family:var(--mono);font-size:9px;letter-spacing:2px;text-transform:uppercase;color:var(--text3);margin-bottom:16px">
+          Guía de arquitecturas — hacé click en cada una para expandir
+        </div>
+        <div id="guide-content"></div>
+      </div>
+    </div>
+
+    <!-- ══ ADDRESSING MODES TAB ══ -->
+    <div class="tab-page" id="tab-addrmodes">
+      <div class="guide-wrap" id="addrmodes-wrap">
+        <div id="addrmodes-content"></div>
+      </div>
+    </div>
+
+    <!-- ══ STEP-BY-STEP TAB ══ -->
+    <div class="tab-page" id="tab-stepper">
+      <div style="flex:1;display:flex;flex-direction:column;overflow:hidden;background:var(--bg)">
+        <!-- Stepper toolbar -->
+        <div style="padding:10px 16px;border-bottom:1px solid var(--border);background:var(--bg2);display:flex;gap:8px;align-items:center;flex-shrink:0">
+          <span style="font-family:var(--mono);font-size:10px;letter-spacing:1.5px;text-transform:uppercase;color:var(--text3)">Paso a Paso</span>
+          <select id="stepper-arch-badge" style="font-family:var(--mono);font-size:9px;font-weight:700;background:rgba(63,185,80,0.12);border:1px solid rgba(63,185,80,0.35);color:var(--green);padding:2px 8px;border-radius:10px;cursor:pointer;outline:none" onchange="setArch(this.value);document.getElementById('arch-select').value=this.value">
+            <option value="risc">RISC</option>
+            <option value="cisc">CISC</option>
+            <option value="addr0">0-dir</option>
+            <option value="addr1">1-dir</option>
+            <option value="addr1_5">1.5-dir</option>
+            <option value="addr2">2-dir</option>
+            <option value="addr3">3-dir</option>
+            <option value="ocuns">0CUNS</option>
+          </select>
+          <div style="margin-left:auto;display:flex;gap:6px">
+            <button class="btn btn-ghost btn-sm" onclick="stepperReset()">↺ Reset</button>
+            <button class="btn btn-ghost btn-sm" onclick="stepperLoad()">📂 Cargar del Sandbox</button>
+            <button class="btn btn-cyan btn-sm" id="step-btn" onclick="stepperNext()">▶ Siguiente Paso</button>
+            <button class="btn btn-green btn-sm" onclick="stepperRunAll()">⏩ Ejecutar Todo</button>
+          </div>
+        </div>
+        <div style="flex:1;display:flex;overflow:hidden">
+          <!-- Code panel left -->
+          <div style="width:340px;flex-shrink:0;border-right:1px solid var(--border);display:flex;flex-direction:column;overflow:hidden">
+            <div style="padding:8px 12px;border-bottom:1px solid var(--border);font-family:var(--mono);font-size:9px;letter-spacing:2px;text-transform:uppercase;color:var(--text3);background:var(--bg2)">Código</div>
+            <textarea id="stepper-code" style="flex:1;font-family:var(--mono);font-size:12px;line-height:1.9;background:var(--bg);color:var(--text);border:none;outline:none;padding:12px 14px;resize:none;tab-size:2;overflow-y:auto" spellcheck="false" placeholder="; Escribí código aquí o cargá del Sandbox&#10;LOAD R1, a&#10;LOAD R2, b&#10;ADD R3, R1, R2&#10;STORE R3, c"></textarea>
+          </div>
+          <!-- Right: PC + current step + state -->
+          <div style="flex:1;display:flex;flex-direction:column;overflow:hidden">
+            <!-- PC status bar -->
+            <div style="padding:8px 16px;border-bottom:1px solid var(--border);background:var(--bg2);display:flex;gap:16px;align-items:center;flex-shrink:0;font-family:var(--mono);font-size:11px">
+              <span>PC = <strong id="step-pc" style="color:var(--cyan)">0</strong></span>
+              <span style="color:var(--text3)">·</span>
+              <span>Pasos: <strong id="step-count" style="color:var(--green)">0</strong></span>
+              <span style="color:var(--text3)">·</span>
+              <span>Mem accesos: <strong id="step-mem-count" style="color:var(--orange)">0</strong></span>
+              <span id="step-halted-badge" style="display:none;font-family:var(--mono);font-size:9px;font-weight:700;padding:2px 8px;border-radius:10px;background:rgba(63,185,80,0.15);border:1px solid rgba(63,185,80,0.4);color:var(--green)">✓ HLT</span>
+            </div>
+            <!-- Current instruction highlight -->
+            <div id="step-current-instr" style="padding:12px 16px;background:rgba(88,166,255,0.04);border-bottom:1px solid var(--border);min-height:70px;flex-shrink:0">
+              <div style="font-family:var(--mono);font-size:9px;letter-spacing:1.5px;text-transform:uppercase;color:var(--text3);margin-bottom:6px">Instrucción actual</div>
+              <div id="step-instr-text" style="font-family:var(--mono);font-size:16px;font-weight:700;color:var(--text)">—</div>
+              <div id="step-instr-effect" style="font-family:var(--mono);font-size:11px;color:var(--text3);margin-top:4px"></div>
+            </div>
+            <!-- Trace log -->
+            <div style="flex:1;overflow-y:auto;padding:12px 16px">
+              <div style="font-family:var(--mono);font-size:9px;letter-spacing:1.5px;text-transform:uppercase;color:var(--text3);margin-bottom:8px">Traza de ejecución</div>
+              <div id="step-trace" style="display:flex;flex-direction:column;gap:5px"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ══ CPU VISUAL TAB ══ -->
+    <div class="tab-page" id="tab-cpuview">
+      <div style="flex:1;overflow-y:auto;padding:20px 24px;display:flex;flex-direction:column;gap:20px">
+        <!-- CPU diagram header -->
+        <div style="display:flex;align-items:center;gap:12px">
+          <div style="font-size:15px;font-weight:700;color:var(--text)">Diagrama Interactivo de la CPU</div>
+          <span style="font-family:var(--mono);font-size:10px;padding:3px 10px;border-radius:10px;background:rgba(88,166,255,0.1);border:1px solid rgba(88,166,255,0.3);color:var(--cyan)">Clickeá un componente para más info</span>
+        </div>
+        <!-- SVG CPU Diagram -->
+        <div id="cpu-diagram-wrap" style="position:relative;width:100%;max-width:900px;margin:0 auto">
+          <svg id="cpu-svg" viewBox="0 0 880 480" xmlns="http://www.w3.org/2000/svg" style="width:100%;border:1px solid var(--border);border-radius:10px;background:var(--bg2)">
+            <!-- CPU outline -->
+            <rect x="10" y="10" width="860" height="460" rx="12" ry="12" fill="none" stroke="#30363d" stroke-width="1"/>
+
+            <!-- === BUSES === -->
+            <line x1="90" y1="240" x2="790" y2="240" stroke="#ffa657" stroke-width="2" stroke-dasharray="6,3" opacity="0.35" id="bus-data"/>
+            <text x="440" y="235" text-anchor="middle" font-family="IBM Plex Mono,monospace" font-size="8" fill="#ffa657" opacity="0.5">BUS DE DATOS</text>
+            <line x1="90" y1="420" x2="700" y2="420" stroke="#58a6ff" stroke-width="2" stroke-dasharray="6,3" opacity="0.35" id="bus-addr"/>
+            <text x="390" y="415" text-anchor="middle" font-family="IBM Plex Mono,monospace" font-size="8" fill="#58a6ff" opacity="0.5">BUS DE DIRECCIÓN</text>
+            <line x1="90" y1="60" x2="790" y2="60" stroke="#3fb950" stroke-width="1.5" stroke-dasharray="4,4" opacity="0.25"/>
+            <text x="440" y="56" text-anchor="middle" font-family="IBM Plex Mono,monospace" font-size="8" fill="#3fb950" opacity="0.4">BUS DE CONTROL</text>
+
+            <!-- === PC === -->
+            <g id="cpu-pc" style="cursor:pointer" onclick="showCpuInfo('pc')">
+              <rect x="20" y="80" width="110" height="70" rx="8" fill="#0a1510" stroke="#3fb950" stroke-width="1.5"/>
+              <text x="75" y="104" text-anchor="middle" font-family="IBM Plex Mono,monospace" font-size="9" font-weight="bold" fill="#3fb950" letter-spacing="1">PC</text>
+              <text x="75" y="118" text-anchor="middle" font-family="IBM Plex Mono,monospace" font-size="8" fill="#8b949e">Program Counter</text>
+              <text x="75" y="140" text-anchor="middle" font-family="IBM Plex Mono,monospace" font-size="14" font-weight="bold" fill="#e6edf3" id="svg-pc-val">0000</text>
+              <line x1="130" y1="115" x2="155" y2="115" stroke="#3fb950" stroke-width="1.5" marker-end="url(#arr-green)"/>
+            </g>
+
+            <!-- === IR === -->
+            <g id="cpu-ir" style="cursor:pointer" onclick="showCpuInfo('ir')">
+              <rect x="155" y="80" width="130" height="70" rx="8" fill="#0a1510" stroke="#e3b341" stroke-width="1.5"/>
+              <text x="220" y="104" text-anchor="middle" font-family="IBM Plex Mono,monospace" font-size="9" font-weight="bold" fill="#e3b341" letter-spacing="1">IR</text>
+              <text x="220" y="118" text-anchor="middle" font-family="IBM Plex Mono,monospace" font-size="8" fill="#8b949e">Instr. Register</text>
+              <text x="220" y="140" text-anchor="middle" font-family="IBM Plex Mono,monospace" font-size="11" font-weight="bold" fill="#e6edf3" id="svg-ir-val">LOAD R1, a</text>
+            </g>
+
+            <!-- === CU === -->
+            <g id="cpu-cu" style="cursor:pointer" onclick="showCpuInfo('cu')">
+              <rect x="320" y="20" width="240" height="90" rx="8" fill="#0f1e14" stroke="#bc8cff" stroke-width="1.5"/>
+              <text x="440" y="44" text-anchor="middle" font-family="IBM Plex Mono,monospace" font-size="10" font-weight="bold" fill="#bc8cff" letter-spacing="2">UNIDAD DE CONTROL</text>
+              <text x="440" y="62" text-anchor="middle" font-family="IBM Plex Mono,monospace" font-size="8" fill="#8b949e">Decodifica instrucciones</text>
+              <text x="440" y="76" text-anchor="middle" font-family="IBM Plex Mono,monospace" font-size="8" fill="#8b949e">Genera señales de control</text>
+              <text x="440" y="90" text-anchor="middle" font-family="IBM Plex Mono,monospace" font-size="8" fill="#8b949e">Coordina fetch-decode-execute</text>
+            </g>
+
+            <!-- === REGISTERS === -->
+            <g id="cpu-regs" style="cursor:pointer" onclick="showCpuInfo('regs')">
+              <rect x="20" y="170" width="110" height="200" rx="8" fill="#061519" stroke="#58a6ff" stroke-width="1.5"/>
+              <text x="75" y="194" text-anchor="middle" font-family="IBM Plex Mono,monospace" font-size="9" font-weight="bold" fill="#58a6ff" letter-spacing="1">REGISTROS</text>
+              <text x="75" y="208" text-anchor="middle" font-family="IBM Plex Mono,monospace" font-size="8" fill="#8b949e">R0-R7 / ACC</text>
+              <text x="30" y="228" font-family="IBM Plex Mono,monospace" font-size="9" fill="#ffa657">R0</text><text x="85" y="228" font-family="IBM Plex Mono,monospace" font-size="10" fill="#e6edf3" id="svg-r0">0</text>
+              <text x="30" y="244" font-family="IBM Plex Mono,monospace" font-size="9" fill="#ffa657">R1</text><text x="85" y="244" font-family="IBM Plex Mono,monospace" font-size="10" fill="#e6edf3" id="svg-r1">0</text>
+              <text x="30" y="260" font-family="IBM Plex Mono,monospace" font-size="9" fill="#ffa657">R2</text><text x="85" y="260" font-family="IBM Plex Mono,monospace" font-size="10" fill="#e6edf3" id="svg-r2">0</text>
+              <text x="30" y="276" font-family="IBM Plex Mono,monospace" font-size="9" fill="#ffa657">R3</text><text x="85" y="276" font-family="IBM Plex Mono,monospace" font-size="10" fill="#e6edf3" id="svg-r3">0</text>
+              <text x="30" y="292" font-family="IBM Plex Mono,monospace" font-size="9" fill="#ffa657">R4</text><text x="85" y="292" font-family="IBM Plex Mono,monospace" font-size="10" fill="#e6edf3" id="svg-r4">0</text>
+              <text x="30" y="308" font-family="IBM Plex Mono,monospace" font-size="9" fill="#ffa657">R5</text><text x="85" y="308" font-family="IBM Plex Mono,monospace" font-size="10" fill="#e6edf3" id="svg-r5">0</text>
+              <text x="30" y="324" font-family="IBM Plex Mono,monospace" font-size="9" fill="#ffa657">R6</text><text x="85" y="324" font-family="IBM Plex Mono,monospace" font-size="10" fill="#e6edf3" id="svg-r6">0</text>
+              <text x="30" y="340" font-family="IBM Plex Mono,monospace" font-size="9" fill="#ffa657">R7</text><text x="85" y="340" font-family="IBM Plex Mono,monospace" font-size="10" fill="#e6edf3" id="svg-r7">0</text>
+              <line x1="130" y1="270" x2="160" y2="270" stroke="#58a6ff" stroke-width="1.5" marker-end="url(#arr-blue)"/>
+            </g>
+
+            <!-- === MAR === -->
+            <g id="cpu-mar" style="cursor:pointer" onclick="showCpuInfo('mar')">
+              <rect x="155" y="170" width="110" height="60" rx="8" fill="#061519" stroke="#ffa657" stroke-width="1.5"/>
+              <text x="210" y="194" text-anchor="middle" font-family="IBM Plex Mono,monospace" font-size="9" font-weight="bold" fill="#ffa657">MAR</text>
+              <text x="210" y="208" text-anchor="middle" font-family="IBM Plex Mono,monospace" font-size="8" fill="#8b949e">Mem Addr Reg</text>
+              <text x="210" y="222" text-anchor="middle" font-family="IBM Plex Mono,monospace" font-size="12" font-weight="bold" fill="#e6edf3" id="svg-mar">—</text>
+            </g>
+
+            <!-- === MDR === -->
+            <g id="cpu-mdr" style="cursor:pointer" onclick="showCpuInfo('mdr')">
+              <rect x="155" y="250" width="110" height="60" rx="8" fill="#061519" stroke="#f78166" stroke-width="1.5"/>
+              <text x="210" y="274" text-anchor="middle" font-family="IBM Plex Mono,monospace" font-size="9" font-weight="bold" fill="#f78166">MDR</text>
+              <text x="210" y="288" text-anchor="middle" font-family="IBM Plex Mono,monospace" font-size="8" fill="#8b949e">Mem Data Reg</text>
+              <text x="210" y="302" text-anchor="middle" font-family="IBM Plex Mono,monospace" font-size="12" font-weight="bold" fill="#e6edf3" id="svg-mdr">—</text>
+            </g>
+
+            <!-- === ALU === -->
+            <g id="cpu-alu" style="cursor:pointer" onclick="showCpuInfo('alu')">
+              <polygon points="310,160 460,160 490,250 460,340 310,340 280,250" fill="#0d1117" stroke="#3fb950" stroke-width="2"/>
+              <text x="385" y="228" text-anchor="middle" font-family="IBM Plex Mono,monospace" font-size="12" font-weight="bold" fill="#3fb950" letter-spacing="2">ALU</text>
+              <text x="385" y="245" text-anchor="middle" font-family="IBM Plex Mono,monospace" font-size="8" fill="#8b949e">Unidad Aritmético</text>
+              <text x="385" y="257" text-anchor="middle" font-family="IBM Plex Mono,monospace" font-size="8" fill="#8b949e">Lógica</text>
+              <text x="385" y="280" text-anchor="middle" font-family="IBM Plex Mono,monospace" font-size="14" font-weight="bold" fill="#e6edf3" id="svg-alu-op">+</text>
+              <text x="385" y="300" text-anchor="middle" font-family="IBM Plex Mono,monospace" font-size="11" fill="#3fb950" id="svg-alu-res">—</text>
+              <line x1="275" y1="250" x2="160" y2="250" stroke="#3fb950" stroke-width="1.5" marker-end="url(#arr-green)"/>
+            </g>
+
+            <!-- === MEMORY === -->
+            <g id="cpu-mem" style="cursor:pointer" onclick="showCpuInfo('mem')">
+              <rect x="620" y="80" width="230" height="360" rx="8" fill="#061519" stroke="#58a6ff" stroke-width="1.5"/>
+              <text x="735" y="106" text-anchor="middle" font-family="IBM Plex Mono,monospace" font-size="10" font-weight="bold" fill="#58a6ff" letter-spacing="1">MEMORIA RAM</text>
+              <text x="735" y="120" text-anchor="middle" font-family="IBM Plex Mono,monospace" font-size="8" fill="#8b949e">32 words · base 0x10</text>
+              <g id="svg-mem-cells" transform="translate(630, 130)"></g>
+              <line x1="620" y1="240" x2="510" y2="240" stroke="#ffa657" stroke-width="1.5" marker-end="url(#arr-orange)"/>
+            </g>
+
+            <!-- Arrow markers -->
+            <defs>
+              <marker id="arr-green" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto"><path d="M0,0 L0,6 L8,3 z" fill="#3fb950"/></marker>
+              <marker id="arr-blue"  markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto"><path d="M0,0 L0,6 L8,3 z" fill="#58a6ff"/></marker>
+              <marker id="arr-orange" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto"><path d="M0,0 L0,6 L8,3 z" fill="#ffa657"/></marker>
+              <marker id="arr-yellow" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto"><path d="M0,0 L0,6 L8,3 z" fill="#e3b341"/></marker>
+            </defs>
+          </svg>
+        </div>
+
+        <!-- CPU component info panel -->
+        <div id="cpu-info-panel" style="background:var(--bg2);border:1px solid var(--border);border-radius:10px;padding:20px;display:none">
+          <div id="cpu-info-content"></div>
+        </div>
+
+        <!-- Fetch-Decode-Execute cycle diagram -->
+        <div style="background:var(--bg2);border:1px solid var(--border);border-radius:10px;padding:20px">
+          <div style="font-family:var(--mono);font-size:9px;letter-spacing:2px;text-transform:uppercase;color:var(--text3);margin-bottom:14px">Ciclo Fetch-Decode-Execute (Von Neumann)</div>
+          <div style="display:flex;align-items:center;gap:0;flex-wrap:wrap;gap:4px">
+            <div class="fde-step" id="fde-fetch" onclick="showFDE('fetch')" style="cursor:pointer;background:rgba(88,166,255,0.08);border:1px solid rgba(88,166,255,0.3);border-radius:8px;padding:14px 18px;text-align:center;min-width:120px;transition:all 0.2s">
+              <div style="font-family:var(--mono);font-size:18px;margin-bottom:4px">📥</div>
+              <div style="font-family:var(--mono);font-size:11px;font-weight:700;color:var(--cyan)">1. FETCH</div>
+              <div style="font-size:10px;color:var(--text3);margin-top:2px">PC → MAR<br>MEM[MAR] → MDR → IR<br>PC++</div>
+            </div>
+            <div style="font-size:20px;color:var(--text3)">→</div>
+            <div class="fde-step" id="fde-decode" onclick="showFDE('decode')" style="cursor:pointer;background:rgba(188,140,255,0.08);border:1px solid rgba(188,140,255,0.3);border-radius:8px;padding:14px 18px;text-align:center;min-width:120px;transition:all 0.2s">
+              <div style="font-family:var(--mono);font-size:18px;margin-bottom:4px">🔍</div>
+              <div style="font-family:var(--mono);font-size:11px;font-weight:700;color:var(--purple)">2. DECODE</div>
+              <div style="font-size:10px;color:var(--text3);margin-top:2px">IR → Unidad Control<br>Identifica operandos<br>Señales internas</div>
+            </div>
+            <div style="font-size:20px;color:var(--text3)">→</div>
+            <div class="fde-step" id="fde-execute" onclick="showFDE('execute')" style="cursor:pointer;background:rgba(63,185,80,0.08);border:1px solid rgba(63,185,80,0.3);border-radius:8px;padding:14px 18px;text-align:center;min-width:120px;transition:all 0.2s">
+              <div style="font-family:var(--mono);font-size:18px;margin-bottom:4px">⚡</div>
+              <div style="font-family:var(--mono);font-size:11px;font-weight:700;color:var(--green)">3. EXECUTE</div>
+              <div style="font-size:10px;color:var(--text3);margin-top:2px">ALU opera / MEM acceso<br>Escribe resultado<br>Actualiza flags</div>
+            </div>
+            <div style="font-size:20px;color:var(--text3)">→</div>
+            <div style="background:rgba(227,179,65,0.06);border:1px solid rgba(227,179,65,0.2);border-radius:8px;padding:14px 18px;text-align:center;min-width:120px">
+              <div style="font-family:var(--mono);font-size:18px;margin-bottom:4px">🔁</div>
+              <div style="font-family:var(--mono);font-size:11px;font-weight:700;color:var(--yellow)">Repetir</div>
+              <div style="font-size:10px;color:var(--text3);margin-top:2px">Volver a FETCH<br>hasta HLT</div>
+            </div>
+          </div>
+          <div id="fde-info" style="display:none;margin-top:14px;padding:12px 16px;border-radius:7px;background:var(--bg3);border:1px solid var(--border)">
+            <div id="fde-info-text" style="font-size:12px;color:var(--text2);line-height:1.7"></div>
+          </div>
+        </div>
+
+        <!-- Addressing modes interactive visualizer -->
+        <div style="background:var(--bg2);border:1px solid var(--border);border-radius:10px;padding:20px">
+          <div style="font-family:var(--mono);font-size:9px;letter-spacing:2px;text-transform:uppercase;color:var(--text3);margin-bottom:14px">Visualizador de Modos de Direccionamiento</div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px" id="addrmode-selector">
+            <button class="addr-mode-btn" onclick="showAddrMode('inmediato')" style="font-family:var(--mono);font-size:10px;padding:5px 12px;border-radius:5px;border:1px solid rgba(63,185,80,0.3);background:rgba(63,185,80,0.07);color:var(--green);cursor:pointer">Inmediato</button>
+            <button class="addr-mode-btn" onclick="showAddrMode('registro')" style="font-family:var(--mono);font-size:10px;padding:5px 12px;border-radius:5px;border:1px solid rgba(88,166,255,0.3);background:rgba(88,166,255,0.07);color:var(--cyan);cursor:pointer">Registro</button>
+            <button class="addr-mode-btn" onclick="showAddrMode('directo')" style="font-family:var(--mono);font-size:10px;padding:5px 12px;border-radius:5px;border:1px solid rgba(255,166,87,0.3);background:rgba(255,166,87,0.07);color:var(--orange);cursor:pointer">Directo</button>
+            <button class="addr-mode-btn" onclick="showAddrMode('indirecto')" style="font-family:var(--mono);font-size:10px;padding:5px 12px;border-radius:5px;border:1px solid rgba(247,129,102,0.3);background:rgba(247,129,102,0.07);color:var(--pink);cursor:pointer">Indirecto Reg</button>
+            <button class="addr-mode-btn" onclick="showAddrMode('desplazamiento')" style="font-family:var(--mono);font-size:10px;padding:5px 12px;border-radius:5px;border:1px solid rgba(188,140,255,0.3);background:rgba(188,140,255,0.07);color:var(--purple);cursor:pointer">Base+Despl.</button>
+            <button class="addr-mode-btn" onclick="showAddrMode('abs_ind')" style="font-family:var(--mono);font-size:10px;padding:5px 12px;border-radius:5px;border:1px solid rgba(227,179,65,0.3);background:rgba(227,179,65,0.07);color:var(--yellow);cursor:pointer">Abs. Indirecto</button>
+          </div>
+          <div id="addrmode-viz" style="min-height:180px;background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:20px;display:flex;align-items:center;justify-content:center;color:var(--text3);font-family:var(--mono);font-size:12px">
+            Seleccioná un modo de direccionamiento para ver cómo funciona.
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<!-- JavaScript modules — order matters -->
+<script src="js/state.js"></script>
+<script src="js/simulator.js"></script>
+<script src="js/exercises.js"></script>
+<script src="js/sandbox.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/cpuview.js"></script>
+<script src="js/theme-switcher.js"></script>
+
+</body>
+</html>
