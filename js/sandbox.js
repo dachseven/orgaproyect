@@ -129,7 +129,6 @@ function runOcunsProgram(rawLines, output) {
       case 'XOR': return a ^ b;
       case 'LSH': return (a << b) & 0xFFFF;
       case 'RSH': return (a >>> b) & 0xFFFF;
-      case 'MUL': return (a * b) & 0xFFFF;
       default: return a;
     }
   }
@@ -177,7 +176,7 @@ function runOcunsProgram(rawLines, output) {
     if (op === 'ST') op = 'STORE';
     if (op === 'LSH' || op === 'SHL') op = 'LSH';
     if (op === 'RSH' || op === 'SHR') op = 'RSH';
-    if (op === 'MPY' || op === 'MUL' || op === 'MULT') op = 'MUL';
+    // NOTE: MPY/MUL is NOT part of 0CUNS ISA — no alias here
 
     let msg = '', explain = '', jumped = false, err = null;
     let memAccess = 0;
@@ -230,14 +229,14 @@ function runOcunsProgram(rawLines, output) {
             explain = `store: MEM[${mem_addr.addr}] = ${rs} = ${val}. Escribe en memoria. 1 acceso a memoria.`;
           }
         }
-      } else if (['ADD','SUB','AND','XOR','LSH','RSH','MUL'].includes(op)) {
+      } else if (['ADD','SUB','AND','XOR','LSH','RSH'].includes(op)) {
         const rd = ocunsReg(args[0]), rs = ocunsReg(args[1]), rt = ocunsReg(args[2]);
         if (!rd || !rs || !rt) { err = `${op.toLowerCase()}: se necesitan 3 registros: ${op.toLowerCase()} Rd, Rs, Rt`; }
         else {
           const v1 = getRegVal(rs), v2 = getRegVal(rt);
           const res = aluOcuns(v1, v2, op);
           setReg(rd, res);
-          const symOp = {ADD:'+',SUB:'−',AND:'AND',XOR:'XOR',LSH:'<<',RSH:'>>',MUL:'×'}[op];
+          const symOp = {ADD:'+',SUB:'−',AND:'AND',XOR:'XOR',LSH:'<<',RSH:'>>'}[op];
           msg = `PC=${PC} │ ${op.toLowerCase()} ${rd} ← ${rs}(${v1}) ${symOp} ${rt}(${v2}) = ${res}`;
           explain = `${op.toLowerCase()}: R[${rd}] = ${v1} ${symOp} ${v2} = ${res}. ALU Formato I — 0 accesos a memoria.`;
         }
@@ -307,7 +306,7 @@ function runOcunsProgram(rawLines, output) {
         explain = `hlt: detiene la ejecución. Formato III, opcode=F.`;
         halted = true;
       } else {
-        err = `Instrucción desconocida: "${op}". Instrucciones 0CUNS: lda, load, store, add, sub, and, xor, lsh, rsh, mul, inc, dec, jz, jg, jmp, call, hlt`;
+        err = `Instrucción desconocida: "${op}". Las 16 ops de 0CUNS son — F-I: add sub and xor lsh rsh load store · F-II: lda jz jg call · F-III: jmp inc dec hlt. (mpy/mul/div NO existen en 0CUNS)`;
       }
     } catch(e) {
       err = `Error interno: ${e.message}`;
@@ -348,6 +347,155 @@ function runOcunsProgram(rawLines, output) {
   </div>`;
 
   finalizeSandboxOutput(html, explainLines, [], totalMemAccesses, 0, filtered, { summaryHtml: totalStepsTag });
+
+  // Print assembled binary to console
+  printOcunsBinary(rawLines);
+}
+
+// ══════════════════════════════════════════════════════════
+// 0CUNS BINARY ASSEMBLER
+// Encodes each instruction into its 16-bit binary representation
+// and prints it to the browser console.
+//
+// Instruction formats:
+//   Format I  (opcode 0-7):  [op:4][d:4][s:4][t:4]
+//   Format II (opcode 8-B):  [op:4][d:4][addr:8]
+//   Format III(opcode C-F):  [op:4][d:4][0000:8]
+// ══════════════════════════════════════════════════════════
+function printOcunsBinary(rawLines) {
+  // Opcode table — exactly the 16 ops from the ISA
+  const OPCODES = {
+    ADD:  0x0, SUB:  0x1, AND:  0x2, XOR:  0x3,
+    LSH:  0x4, RSH:  0x5, LOAD: 0x6, STORE:0x7,
+    LDA:  0x8, JZ:   0x9, JG:   0xA, CALL: 0xB,
+    JMP:  0xC, INC:  0xD, DEC:  0xE, HLT:  0xF,
+  };
+
+  // Normalize register token → number 0-7
+  function regNum(tok) {
+    if (!tok) return 0;
+    const m = tok.trim().replace(',','').match(/^[Rr](\d+)$/);
+    return m ? parseInt(m[1]) % 8 : 0;
+  }
+
+  // Parse offset(Rs) → { offset, reg }
+  function parseDisp(tok) {
+    const m = (tok||'').trim().match(/^(-?\d+|0x[0-9a-f]+)\([Rr](\d+)\)$/i);
+    if (!m) return null;
+    const off = parseInt(m[1], /^0x/i.test(m[1]) ? 16 : 10);
+    return { offset: off & 0xFF, reg: parseInt(m[2]) % 8 };
+  }
+
+  // First pass: build label→line map (counting only instruction lines)
+  const { labels, filtered } = buildLabelMap(rawLines);
+
+  // Second pass: encode instructions
+  const instructions = [];
+  filtered.forEach((raw, lineIdx) => {
+    const trimmed = (raw || '').trim();
+    if (!trimmed || trimmed.startsWith(';')) return;
+    const ci = trimmed.indexOf(';');
+    const clean = ci >= 0 ? trimmed.slice(0, ci).trim() : trimmed;
+    if (!clean) return;
+
+    const tokens = clean.split(/\s+/);
+    let op = tokens[0].toUpperCase();
+    // Normalize aliases
+    if (op === 'LD')  op = 'LOAD';
+    if (op === 'ST')  op = 'STORE';
+    if (op === 'SHL' || op === 'LSH') op = 'LSH';
+    if (op === 'SHR' || op === 'RSH') op = 'RSH';
+
+    const args = tokens.slice(1).join(' ').split(',').map(t => t.trim()).filter(Boolean);
+    const opcode = OPCODES[op];
+
+    if (opcode === undefined) {
+      instructions.push({ line: lineIdx, src: clean, word: null, err: `opcode desconocido: ${op}` });
+      return;
+    }
+
+    let word = null;
+
+    // Format I: ADD SUB AND XOR LSH RSH LOAD STORE (opcodes 0-7)
+    if (opcode <= 0x7) {
+      if (op === 'LOAD') {
+        // load Rd, offset(Rs)  →  [6][d][s][offset_lo4]  — offset encoded in t field (low 4 bits)
+        const d = regNum(args[0]);
+        const disp = parseDisp(args[1]);
+        const s = disp ? disp.reg : 0;
+        const t = disp ? (disp.offset & 0xF) : 0;
+        word = ((opcode & 0xF) << 12) | ((d & 0xF) << 8) | ((s & 0xF) << 4) | (t & 0xF);
+      } else if (op === 'STORE') {
+        // store Rs, offset(Rd)  →  [7][d][s][offset_lo4]
+        const s = regNum(args[0]);
+        const disp = parseDisp(args[1]);
+        const d = disp ? disp.reg : 0;
+        const t = disp ? (disp.offset & 0xF) : 0;
+        word = ((opcode & 0xF) << 12) | ((d & 0xF) << 8) | ((s & 0xF) << 4) | (t & 0xF);
+      } else {
+        // ALU: op Rd, Rs, Rt  →  [op][d][s][t]
+        const d = regNum(args[0]);
+        const s = regNum(args[1]);
+        const t = regNum(args[2]);
+        word = ((opcode & 0xF) << 12) | ((d & 0xF) << 8) | ((s & 0xF) << 4) | (t & 0xF);
+      }
+    }
+    // Format II: LDA JZ JG CALL (opcodes 8-B)
+    else if (opcode <= 0xB) {
+      const d = regNum(args[0]);
+      let addr = 0;
+      const addrTok = args[1] || '0';
+      if (labels[addrTok.toLowerCase()] !== undefined) {
+        addr = labels[addrTok.toLowerCase()] & 0xFF;
+      } else if (/^0x/i.test(addrTok)) {
+        addr = parseInt(addrTok, 16) & 0xFF;
+      } else {
+        addr = (parseInt(addrTok) || 0) & 0xFF;
+      }
+      word = ((opcode & 0xF) << 12) | ((d & 0xF) << 8) | (addr & 0xFF);
+    }
+    // Format III: JMP INC DEC HLT (opcodes C-F)
+    else {
+      const d = op === 'HLT' ? 0 : regNum(args[0]);
+      word = ((opcode & 0xF) << 12) | ((d & 0xF) << 8);
+    }
+
+    instructions.push({ line: lineIdx, src: clean, word });
+  });
+
+  // Print to console
+  console.group('%c🔢 0CUNS — Código ensamblado (binario)', 'color:#58a6ff;font-weight:bold;font-size:13px');
+  console.log('%cFormato: [opcode:4][d:4][s/addr_hi:4][t/addr_lo:4]  (16 bits)', 'color:#8b949e;font-size:11px');
+  console.log('%c────────────────────────────────────────────────────────────', 'color:#30363d');
+
+  instructions.forEach(({ src, word, err }, i) => {
+    const addr = i.toString(16).toUpperCase().padStart(2, '0');
+    if (err || word === null) {
+      console.log(`%c[${addr}]  ${src.padEnd(28)}  ✗ ${err||'error de codificación'}`, 'color:#f85149');
+    } else {
+      const bin = word.toString(2).padStart(16, '0');
+      const hex = word.toString(16).toUpperCase().padStart(4, '0');
+      const b0 = bin.slice(0,4), b1 = bin.slice(4,8), b2 = bin.slice(8,12), b3 = bin.slice(12,16);
+      console.log(
+        `%c[${addr}]  %c${src.padEnd(28)}%c  ${b0} ${b1} ${b2} ${b3}  %c(0x${hex})`,
+        'color:#8b949e',
+        'color:#e3b341',
+        'color:#3fb950;font-family:monospace',
+        'color:#8b949e'
+      );
+    }
+  });
+
+  const validWords = instructions.filter(i => i.word !== null).map(i => i.word);
+  if (validWords.length > 0) {
+    console.log('%c────────────────────────────────────────────────────────────', 'color:#30363d');
+    console.log(`%c📦 ${validWords.length} instrucciones | Memoria de programa: ${validWords.length * 2} bytes`, 'color:#8b949e;font-size:11px');
+    const hexDump = validWords.map((w,i) =>
+      `${i.toString(16).toUpperCase().padStart(2,'0')}: ${w.toString(16).toUpperCase().padStart(4,'0')}`
+    ).join('  ');
+    console.log('%cHex dump: ' + hexDump, 'color:#a5d6ff;font-family:monospace;font-size:11px');
+  }
+  console.groupEnd();
 }
 
 function finalizeSandboxOutput(html, explainLines, mathLines, totalMemAccesses, maxStackDepth, rawLines, options = {}) {
@@ -556,11 +704,12 @@ Estado actual de memoria: ${varCtx}
 Registros CPU iniciales: R0-R7 = 0
 
 Equivalencias de mnemonics aceptadas en este simulador:
-- ld / LOAD / LDA = cargar desde memoria o inmediato
+- ld / LOAD = cargar desde memoria (con offset(Rs)), LDA = cargar inmediato
 - st / STORE = guardar en memoria
-- mpy / MPY / MUL = multiplicación
+- lsh / shl = shift lógico izquierda, rsh / shr = shift lógico derecha
 - add / ADD = suma
 - Mayúsculas y minúsculas son equivalentes
+- NOTA: 0CUNS NO tiene instrucción mpy/mul; la multiplicación se implementa con lsh + add
 
 Para cada instrucción, explicá:
 1. Qué modo de direccionamiento usa (registro, inmediato, directo, indirecto por registro, desplazamiento, base+índice, auto-incremento, etc.)
@@ -732,6 +881,34 @@ load  R2, 0(R0)      ; R2 = a = 8
 lda   R3, 2          ; R3 = 2
 rsh   R4, R2, R3     ; R4 = a >> 2 = 8 / 4 = 2
 store R4, 4(R0)      ; c = 2
+hlt`
+    },
+    {
+      label: '0CUNS — LSH: multiplicar por 8 (a × 8 = a << 3)',
+      code: `; 0CUNS: c = a * 8  usando lsh (shift izquierda 3 posiciones)
+; En 0CUNS NO existe mpy/mul. La multiplicación por potencias de 2
+; se implementa con lsh.  a * 2^n = a << n
+; a=8 → a<<3 = 64
+
+lda   R0, 16         ; R0 = dirección base 0x10
+load  R2, 0(R0)      ; R2 = a = 8
+lda   R3, 3          ; R3 = 3 (shift amount: 2^3 = 8)
+lsh   R4, R2, R3     ; R4 = a << 3 = 8 × 8 = 64
+store R4, 4(R0)      ; c = 64
+hlt`
+    },
+    {
+      label: '0CUNS — Multiplicar por constante: c = a × 5',
+      code: `; 0CUNS: c = a × 5  (sin mpy — se descompone: 5 = 4 + 1)
+; a × 5 = (a << 2) + a
+; a=8 → 32 + 8 = 40
+
+lda   R0, 16         ; R0 = dirección base
+load  R2, 0(R0)      ; R2 = a = 8
+lda   R3, 2          ; R3 = 2 (shift amount para ×4)
+lsh   R4, R2, R3     ; R4 = a << 2 = a × 4 = 32
+add   R5, R4, R2     ; R5 = a×4 + a = a×5 = 40
+store R5, 4(R0)      ; c = 40
 hlt`
     },
     {

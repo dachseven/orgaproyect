@@ -731,7 +731,7 @@ function renderVarBindings() {
       <span class="var-eq">=</span>
       <span class="var-addr-box" style="border-color:${col}44;color:${col}" title="0x${addr.toString(16).toUpperCase()}">0x${addr.toString(16).toUpperCase()}</span>
       <span class="var-arrow">→</span>
-      <span class="var-val-box" style="color:${col}">${val}</span>
+      <span class="var-val-box" style="color:${col}">${typeof fmtVal === 'function' ? fmtVal(val) : val}</span>
       ${canRemove ? `<button onclick="removeVariable('${name}')" style="background:none;border:none;color:var(--text3);cursor:pointer;font-size:11px;padding:0 2px" title="Eliminar variable">✕</button>` : ''}
     </div>`;
   }).join('');
@@ -920,6 +920,63 @@ function renderOCUNSTable() {
     </div>
   </div>`;
 
+  // ── [] Bracket conventions ──
+  html += `
+  <div style="font-family:var(--mono);font-size:9px;letter-spacing:2.5px;text-transform:uppercase;color:var(--text3);margin-bottom:10px;margin-top:8px;display:flex;align-items:center;gap:10px">
+    Convención de Corchetes [ ]
+    <span style="flex:1;height:1px;background:var(--border)"></span>
+  </div>
+  <div style="background:var(--bg2);border:1px solid rgba(34,211,238,0.25);border-radius:10px;padding:20px 24px;margin-bottom:24px">
+    <div style="font-size:12px;color:var(--text2);line-height:1.8;margin-bottom:14px">
+      En arquitectura de computadoras, los corchetes <span style="font-family:var(--mono);color:#22d3ee">[ ]</span> se usan para indicar <strong style="color:var(--text)">acceso a memoria</strong> (desreferencia).
+      <br>La notación <span style="font-family:var(--mono);color:#22d3ee">M[X]</span> o <span style="font-family:var(--mono);color:#22d3ee">MEM[X]</span> significa: <em>"leer/escribir en la celda de memoria cuya dirección es X"</em>.
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px">
+      <div style="background:var(--bg3);border:1px solid var(--border);border-radius:8px;padding:14px">
+        <div style="font-family:var(--mono);font-size:10px;font-weight:700;color:#3fb950;margin-bottom:10px">Notaciones equivalentes</div>
+        <div style="display:flex;flex-direction:column;gap:6px">
+          ${[
+            ['M[R1]',       'Contenido de memoria en dirección R1'],
+            ['MEM[R1]',     'Igual que M[R1] — notación larga'],
+            ['(R1)',        'En ensamblador: modo indirecto por R1'],
+            ['*R1',         'En C/C++: dereferenciar puntero R1'],
+            ['[R1]',        'En x86/ARM: modo de memoria indirecto'],
+            ['R1^',         'En Pascal/Ada: dereferenciar puntero R1'],
+          ].map(([syn, desc]) => `<div style="display:flex;gap:10px;align-items:baseline">
+            <span style="font-family:var(--mono);font-size:12px;font-weight:700;color:#22d3ee;min-width:90px">${syn}</span>
+            <span style="font-size:11px;color:var(--text3)">${desc}</span>
+          </div>`).join('')}
+        </div>
+      </div>
+      <div style="background:var(--bg3);border:1px solid var(--border);border-radius:8px;padding:14px">
+        <div style="font-family:var(--mono);font-size:10px;font-weight:700;color:#ffa657;margin-bottom:10px">Ejemplos prácticos</div>
+        <div style="display:flex;flex-direction:column;gap:7px">
+          ${[
+            ['LOAD R2, (R1)',   'R2 ← M[R1]',          'Indirecto por registro'],
+            ['LOAD R2, 4(R1)', 'R2 ← M[R1+4]',         'Base + desplazamiento'],
+            ['LOAD R2, (R1)+', 'R2 ← M[R1]; R1++',     'Auto-incremento'],
+            ['LOAD R2, -(R1)', 'R1--; R2 ← M[R1]',     'Auto-decremento'],
+            ['LOAD R3, R1(R2)','R3 ← M[R1+R2]',        'Base-indexado'],
+            ['LOAD R3, 0x10(R2)','R3 ← M[0x10+R2]',    'Indexado (base fija)'],
+          ].map(([code, pseudo, name]) => `<div style="font-family:var(--mono);font-size:10px">
+            <span style="color:var(--yellow)">${code}</span>
+            <span style="color:var(--text3);margin:0 6px">→</span>
+            <span style="color:#22d3ee">${pseudo}</span>
+            <span style="color:var(--text3);font-size:9px;margin-left:6px">(${name})</span>
+          </div>`).join('')}
+        </div>
+      </div>
+    </div>
+    <div style="background:rgba(255,166,87,0.06);border:1px solid rgba(255,166,87,0.2);border-radius:6px;padding:10px 14px">
+      <div style="font-family:var(--mono);font-size:10px;font-weight:700;color:#ffa657;margin-bottom:6px">⚠ Distinción crítica: Registro vs Memoria</div>
+      <div style="display:flex;gap:20px;flex-wrap:wrap">
+        <div style="font-size:11px;color:var(--text2)"><span style="font-family:var(--mono);color:#3fb950">R1</span> &nbsp;→ el <strong>valor</strong> almacenado en el registro R1</div>
+        <div style="font-size:11px;color:var(--text2)"><span style="font-family:var(--mono);color:#22d3ee">M[R1]</span> → el <strong>valor en memoria</strong> cuya dirección está en R1</div>
+        <div style="font-size:11px;color:var(--text2)"><span style="font-family:var(--mono);color:#bc8cff">M[M[R1]]</span> → doble indirección: R1 apunta a un puntero que apunta al dato</div>
+      </div>
+    </div>
+  </div>`;
+
   el.innerHTML = html;
 }
 
@@ -958,7 +1015,30 @@ function buildRefChips() {
     addr1_5: ['LOAD R1,a','LD R1,a','STORE R1,c','ST R1,c','ADD R1,b','SUB R1,b','MUL R1,b','MPY R1,b','AND R1,b','OR R1,b','SHL R1,#1','SHR R1,#1'],
     addr2:   ['LOAD R1,a','LD R1,a','LOAD R2,b','STORE R1,c','ST R1,c','ADD R1,R2','SUB R1,R2','MUL R1,R2','MPY R1,R2','AND R1,R2','MOV R1,#n','SHL R1,#1'],
     addr3:   ['ADD R3,a,b','SUB R3,a,b','MUL R3,R1,b','MPY R3,R1,b','LOAD R1,a','LD R1,a','STORE R3,c','ST R3,c','AND R3,a,b','SHL R3,R1,#1'],
-    ocuns:   ['lda R1,16','ld R2,0(R1)','load R2,0(R1)','st R2,0(R1)','store R2,0(R1)','add R3,R2,R4','mpy R3,R2,R4','mul R3,R2,R4','sub R3,R2,R4','and R3,R2,R4','xor R3,R2,R4','lsh R3,R2,R4','rsh R3,R2,R4','inc R1','dec R1','jz R1,4','jg R1,4','hlt'],
+    ocuns: [
+  'lda R1,100',
+  'load R2,0(R1)',
+  'store R2,4(R1)',
+
+  'add R3,R1,R2',
+  'sub R3,R1,R2',
+  'and R3,R1,R2',
+  'xor R3,R1,R2',
+
+  'lsh R3,R1,R2',
+  'rsh R3,R1,R2',
+
+  'inc R1',
+  'dec R1',
+
+  'jz R1,8',
+  'jg R1,8',
+
+  'call R7,32',
+  'jmp R7',
+
+  'hlt'
+],
   };
   const chips = chipSets[currentArch] || chipSets.risc;
   document.getElementById('ref-chips').innerHTML = chips.map(c =>

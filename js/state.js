@@ -107,10 +107,10 @@ const ARCH_DEFS = {
   ocuns: {
     name: '0CUNS',
     color: '#22d3ee',
-    desc: 'ISA educativa de 16 bits. Opcodes 0x0–0xF. Registros R0–R15. 3 formatos de instrucción (I, II, III). load/store con offset. Saltos condicionales jz/jg. Llamadas call/jmp.',
-    rules: 'Instrucciones de 16 bits. Formato I: op(4) d(4) s(4) t(4). Formato II: op(4) d(4) addr(8). Formato III: op(4) d(4).',
-    instrFormat: 'mnemonic Rd, Rs, Rt  |  mnemonic Rd, addr  |  mnemonic Rd',
-    examples: ['lda R1, 8', 'load R2, 0(R1)', 'add R3, R2, R2', 'store R3, 0(R1)', 'inc R1', 'hlt'],
+    desc: 'ISA educativa de 16 bits. 16 opcodes (0x0–0xF). Registros R0–R15. 3 formatos: I (ALU/MEM), II (lda/saltos/call), III (jmp/inc/dec/hlt). Sin mpy/mul — multiplicar con lsh+add.',
+    rules: 'Formato I: add/sub/and/xor/lsh/rsh Rd,Rs,Rt · load Rd,off(Rs) · store Rs,off(Rd). Formato II: lda Rd,inm · jz/jg Rd,etiq · call Rd,etiq. Formato III: jmp Rd · inc/dec Rd · hlt. NO existe mpy/mul/div.',
+    instrFormat: 'F-I: op Rd,Rs,Rt  |  F-II: op Rd,addr  |  F-III: op Rd  |  hlt',
+    examples: ['lda R0, 16', 'load R2, 0(R0)', 'add R4, R2, R3', 'lsh R5, R2, R3', 'jz R4, fin', 'call R7, sub1', 'inc R1', 'hlt'],
     aluMemAllowed: false,
     maxAluOperands: 3,
     ocuns: true,
@@ -161,7 +161,43 @@ function setArch(arch) {
       addr1_5: `; 1.5-dir. Destino explícito, pero es destructivo.\n; OP Rd, src  →  Rd = Rd OP src\n\nLOAD R1, a       ; R1 = MEM[a]\nADD  R1, b       ; R1 = R1 + MEM[b]\nSTORE R1, c      ; MEM[c] = R1`,
       addr2: `; 2-dir. Dos operandos, destino sobrescrito.\n; OP Rd, src  →  Rd = Rd + src\n\nLOAD R1, a       ; R1 = MEM[a]\nLOAD R2, b       ; R2 = MEM[b]\nADD  R1, R2      ; R1 = R1 + R2 (R1 sobrescrito)\nSTORE R1, c      ; MEM[c] = R1`,
       addr3: `; 3-dir. Tres operandos independientes.\n; OP Rd, src1, src2  →  Rd = src1 OP src2\n\nADD  R3, a, b    ; R3 = MEM[a] + MEM[b]\nSTORE R3, c      ; MEM[c] = R3`,
-      ocuns: `; 0CUNS — ISA educativa de 16 bits\n; Registros R0-R15, instrucciones de 16 bits\n; lda: carga inmediato, load/store con offset, add/sub/and/xor\n\nlda  R1, 16      ; R1 = 16  (dirección base)\nload R2, 0(R1)   ; R2 = MEM[R1 + 0]   (cargar a)\nlda  R3, 24      ; R3 = 24  (dirección de b)\nload R4, 0(R3)   ; R4 = MEM[R3 + 0]   (cargar b)\nadd  R5, R2, R4  ; R5 = R2 + R4  (a + b)\nstore R5, 0(R1)  ; MEM[R1+0] = R5      (guardar resultado)\nhlt              ; detener CPU`,
+      ocuns: `; ══════════════════════════════════════════
+; 0CUNS — ISA educativa de 16 bits
+; Instrucciones de 16 bits · Registros R0-R15
+; ══════════════════════════════════════════
+;
+; FORMATO I  — op(4) d(4) s(4) t(4)  — ALU y MEM
+;   add  Rd, Rs, Rt     ; Rd = Rs + Rt
+;   sub  Rd, Rs, Rt     ; Rd = Rs - Rt
+;   and  Rd, Rs, Rt     ; Rd = Rs AND Rt
+;   xor  Rd, Rs, Rt     ; Rd = Rs XOR Rt
+;   lsh  Rd, Rs, Rt     ; Rd = Rs << Rt  (shift izquierda)
+;   rsh  Rd, Rs, Rt     ; Rd = Rs >> Rt  (shift derecha)
+;   load Rd, off(Rs)    ; Rd = MEM[Rs + off]
+;   store Rs, off(Rd)   ; MEM[Rd + off] = Rs
+;
+; FORMATO II — op(4) d(4) addr(8)    — Saltos y lda
+;   lda  Rd, inm        ; Rd = inm  (inmediato 8 bits)
+;   jz   Rd, etiq       ; si Rd == 0 → PC = etiq
+;   jg   Rd, etiq       ; si Rd >  0 → PC = etiq
+;   call Rd, etiq       ; Rd = PC+1 (retorno), PC = etiq
+;
+; FORMATO III — op(4) d(4) 00000000  — Sin fuentes
+;   jmp  Rd             ; PC = Rd  (retorno de subrutina)
+;   inc  Rd             ; Rd = Rd + 1
+;   dec  Rd             ; Rd = Rd - 1
+;   hlt                 ; detiene la CPU
+;
+; NOTA: 0CUNS NO tiene mpy/mul ni div.
+;       Multiplicar: usar lsh + add  (ej: x4 = lsh Rd,Rs,#2)
+; ══════════════════════════════════════════
+
+lda   R0, 16         ; R0 = 0x10 (dirección base)
+load  R2, 0(R0)      ; R2 = MEM[R0+0] = a
+load  R3, 2(R0)      ; R3 = MEM[R0+2] = b
+add   R4, R2, R3     ; R4 = a + b
+store R4, 4(R0)      ; MEM[R0+4] = R4  →  c = a + b
+hlt`,
     };
     ed.placeholder = placeholders[arch] || placeholders.risc;
   }

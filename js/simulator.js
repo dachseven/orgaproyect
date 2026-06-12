@@ -221,10 +221,11 @@ function analyzeProgram(lines) {
       if (op==='MPY'||op==='MULT'||op==='IMUL') op='MUL';
       if (op==='LD'||op==='LDA') op='LOAD';
       if (op==='ST') op='STORE';
-      if (op==='LSH') op='SHL';
-      if (op==='RSH') op='SHR';
+      if (!isOcuns && op==='LSH') op='SHL';
+      if (!isOcuns && op==='RSH') op='SHR';
       if (op==='HLT'||op==='INC'||op==='DEC'||op==='JZ'||op==='JG'||op==='JMP'||op==='CALL') {
-        // Handle OCUNS special ops symbolically
+        // Handle OCUNS-only ops symbolically — skip silently for non-OCUNS archs
+        if (!isOcuns) continue;
         if (op==='INC') {
           const rd = (tokens[1]||'').toUpperCase().replace(',','');
           if (/^R\d+$/.test(rd)) {
@@ -464,7 +465,7 @@ function validateForArch(op, args, arch) {
   const ALU_OPS = ['ADD','SUB','MUL','DIV','AND','OR','XOR','SHL','SHR'];
   if (!ALU_OPS.includes(op)) return null; // Only validate ALU
 
-  const memTypes = ['var','addr','reg_ind','disp'];
+  const memTypes = ['var','addr','reg_ind','disp','auto_inc','auto_dec','indexed','base_idx','abs_ind','pc_rel'];
 
   // Check operand count
   if (def.maxAluOperands === 1 && !def.accumulator) {
@@ -476,7 +477,7 @@ function validateForArch(op, args, arch) {
 
   // Check memory access in ALU
   if (!def.aluMemAllowed) {
-    const memTypes2 = ['var','addr','reg_ind','disp'];
+    const memTypes2 = ['var','addr','reg_ind','disp','auto_inc','auto_dec','indexed','base_idx','abs_ind','pc_rel'];
     for (let i=1; i<args.length; i++) {
       const o = resolveOperand(args[i]);
       if (memTypes2.includes(o.type)) {
@@ -499,6 +500,33 @@ function writeMem(addr, val) {
     mem[i] = val & 0xFFFF;
     modifiedMem.add(addr);
   }
+}
+
+// ── Two's complement: convierte valor unsigned 16-bit a signed ──
+// Si el bit 15 está seteado, el número es negativo en complemento a 2.
+// Ej: 0xFFFF = 65535 unsigned → -1 signed
+//     0x8000 = 32768 unsigned → -32768 signed
+function toSigned16(val) {
+  val = val & 0xFFFF;
+  return (val & 0x8000) ? val - 0x10000 : val;
+}
+
+// Formatea un valor de 16-bit mostrando ambas representaciones cuando es negativo
+// Ej: 65535 → "-1 (0xFFFF)" / 5 → "5"
+function fmtVal(val) {
+  val = val & 0xFFFF;
+  const signed = toSigned16(val);
+  if (signed < 0) {
+    return `${signed} <span class="val-unsigned" title="Unsigned: ${val} | Complemento a 2: ${val.toString(16).toUpperCase().padStart(4,'0')}">(${val.toString(16).toUpperCase().padStart(4,'0')})</span>`;
+  }
+  return String(val);
+}
+
+// Versión sin HTML (para mensajes de texto)
+function fmtValPlain(val) {
+  val = val & 0xFFFF;
+  const signed = toSigned16(val);
+  return signed < 0 ? `${signed} (0x${val.toString(16).toUpperCase().padStart(4,'0')})` : String(val);
 }
 function addrOfVar(name) { return vars[name.toLowerCase()] ?? null; }
 function varAtAddr(addr) { return Object.entries(vars).find(([,a]) => a===addr)?.[0] ?? null; }
@@ -546,7 +574,7 @@ function renderMemGrid() {
     const byteCls = isHL ? 'highlighted' : isMod ? 'modified' : isVar ? 'var-byte' : '';
     html += `<div class="mem-row ${rowCls}" id="mrow-${addr}">
       <span class="mem-addr ${addrCls}">${addr.toString(16).padStart(2,'0').toUpperCase()}</span>
-      <span class="mem-byte ${byteCls}" id="mbyte-${addr}">${val}</span>
+      <span class="mem-byte ${byteCls}" id="mbyte-${addr}">${fmtVal(val)}</span>
       ${isVar ? `<span class="mem-label">${vname}</span>` : ''}
     </div>`;
   }
@@ -565,7 +593,7 @@ function renderRegs() {
     const extra = (isAcc && n === 'R0') ? ' style="font-size:9px;opacity:0.5;margin-left:2px"' : '';
     return `<div class="reg-item ${isMod?'modified':''} ${isHL?'highlighted':''}" id="reg-item-${n}">
       <span class="reg-n">${label}${isAcc && n==='R0' ? `<span${extra}>=R0</span>` : ''}</span>
-      <span class="reg-v" id="regv-${n}">${v}</span>
+      <span class="reg-v" id="regv-${n}">${fmtVal(v)}</span>
     </div>`;
   }).join('');
 
@@ -615,13 +643,51 @@ function resolveOperand(tok) {
   if (tok.startsWith('#')) return { type:'imm', val: parseInt(tok.slice(1)) };
   // Register
   if (/^R[0-7]$/i.test(tok)) return { type:'reg', name:tok.toUpperCase(), val: regs[tok.toUpperCase()] };
-  // Indirect (addr)
+
+  // ── Auto-incremento: (Ri)+  →  M[Ri], luego Ri++ ──
+  const autoIncM = tok.match(/^\(R([0-7])\)\+$/i);
+  if (autoIncM) {
+    const rn = 'R'+autoIncM[1];
+    const addr = regs[rn];
+    const val = readMem(addr);
+    regs[rn] = (regs[rn] + 1) & 0xFFFF;
+    return { type:'auto_inc', reg:rn, addr, val, sideEffect:`${rn}++ → ${regs[rn]}` };
+  }
+
+  // ── Auto-decremento: -(Ri)  →  --Ri, luego M[Ri] ──
+  const autoDecM = tok.match(/^-\(R([0-7])\)$/i);
+  if (autoDecM) {
+    const rn = 'R'+autoDecM[1];
+    regs[rn] = (regs[rn] - 1 + 0x10000) & 0xFFFF;
+    const addr = regs[rn];
+    const val = readMem(addr);
+    return { type:'auto_dec', reg:rn, addr, val, sideEffect:`--${rn} → ${regs[rn]}` };
+  }
+
+  // ── PC Relativo: PC+offset o PC(offset) ──
+  const pcRelM = tok.match(/^PC(?:\+|-)(\d+)$/i) || tok.match(/^PC\(([+-]?\d+)\)$/i);
+  if (pcRelM) {
+    // PC is not tracked in this simulator; treat as a conceptual address = offset value
+    const offset = parseInt(pcRelM[1]);
+    return { type:'pc_rel', offset, addr: offset, val: readMem(offset) };
+  }
+
+  // ── Indirecto: (Ri) → M[Ri] ──
   if (/^\(R[0-7]\)$/i.test(tok)) {
     const rn = tok.slice(1,-1).toUpperCase();
     const addr = regs[rn];
     return { type:'reg_ind', reg:rn, addr, val: readMem(addr) };
   }
-  // Displacement N(R)
+
+  // ── Indirecto absoluto: (addr) o (0xNN) ──
+  const absIndM = tok.match(/^\((\d+|0x[0-9a-f]+)\)$/i);
+  if (absIndM) {
+    const ptr = /^0x/i.test(absIndM[1]) ? parseInt(absIndM[1],16) : parseInt(absIndM[1]);
+    const addr = readMem(ptr); // double indirection
+    return { type:'abs_ind', ptr, addr, val: readMem(addr) };
+  }
+
+  // ── Desplazamiento: N(Ri) — base+offset con registro base ──
   const dispM = tok.match(/^(-?\d+)\(R([0-7])\)$/i);
   if (dispM) {
     const disp = parseInt(dispM[1]);
@@ -629,6 +695,27 @@ function resolveOperand(tok) {
     const addr = regs[rn] + disp;
     return { type:'disp', reg:rn, disp, addr, val: readMem(addr) };
   }
+
+  // ── Indexado: addr(Ri) — dirección fija + registro índice ──
+  // Ej: 0x100(R3) o 256(R3)
+  const idxM = tok.match(/^(0x[0-9a-f]+|\d+)\(R([0-7])\)$/i);
+  if (idxM) {
+    const base = /^0x/i.test(idxM[1]) ? parseInt(idxM[1],16) : parseInt(idxM[1]);
+    const rn = 'R'+idxM[2];
+    const addr = base + regs[rn];
+    return { type:'indexed', base, reg:rn, addr, val: readMem(addr) };
+  }
+
+  // ── Base-Indexado: Ri(Rj) — dos registros ──
+  // Ej: R1(R2) → M[R1 + R2]
+  const baseIdxM = tok.match(/^R([0-7])\(R([0-7])\)$/i);
+  if (baseIdxM) {
+    const rb = 'R'+baseIdxM[1];
+    const ri = 'R'+baseIdxM[2];
+    const addr = regs[rb] + regs[ri];
+    return { type:'base_idx', regBase:rb, regIdx:ri, addr, val: readMem(addr) };
+  }
+
   // Variable name
   const va = addrOfVar(tok);
   if (va !== null) return { type:'var', name:tok.toLowerCase(), addr:va, val: readMem(va) };
@@ -667,6 +754,9 @@ function executeInstruction(line) {
     'ST': 'STORE',
     'MPY': 'MUL', 'IMUL': 'MUL', 'MULT': 'MUL',
     'IADD': 'ADD',
+    // LSH/RSH are OCUNS mnemonics; map to SHL/SHR in non-OCUNS archs
+    'LSH': ARCH_DEFS[currentArch]?.ocuns ? 'LSH' : 'SHL',
+    'RSH': ARCH_DEFS[currentArch]?.ocuns ? 'RSH' : 'SHR',
   };
   if (OP_ALIASES[op]) op = OP_ALIASES[op];
 
@@ -935,9 +1025,20 @@ function executeInstruction(line) {
         let addrStr = src.type==='var' ? `MEM[${src.name}=0x${src.addr.toString(16).toUpperCase()}]`
                     : src.type==='reg_ind' ? `MEM[${src.reg}=${src.addr}]`
                     : src.type==='disp' ? `MEM[${src.reg}+${src.disp}=${src.addr}]`
+                    : src.type==='auto_inc' ? `MEM[${src.reg}]  (post-inc: ${src.reg}→${regs[src.reg]})`
+                    : src.type==='auto_dec' ? `MEM[${src.reg}]  (pre-dec: ${src.reg}→${regs[src.reg]})`
+                    : src.type==='indexed' ? `MEM[${src.base}+${src.reg}=${src.addr}]`
+                    : src.type==='base_idx' ? `MEM[${src.regBase}+${src.regIdx}=${src.addr}]`
+                    : src.type==='abs_ind' ? `MEM[MEM[${src.ptr}]=${src.addr}]`
+                    : src.type==='pc_rel' ? `MEM[PC+${src.offset}=${src.addr}]`
                     : src.type==='addr' ? `MEM[${src.addr}]`
                     : src.type==='imm' ? `#${src.val}`
                     : `${dst}`;
+        // Register side-effects from auto-inc/dec
+        if (src.type === 'auto_inc' || src.type === 'auto_dec') {
+          result.regWrites.push({reg:src.reg, val:regs[src.reg]});
+        }
+        if (src.reg) result.readRegs = [src.reg];
         result.msg = `${dst} ← ${addrStr} = ${val}`;
         result.explain = `LOAD: ${dst} = ${addrStr} = ${val}`;
         result.mathExpr = src.type==='var' ? `${dst} := ${src.name} (= ${val})` : `${dst} := ${addrStr} (= ${val})`;
@@ -1073,7 +1174,7 @@ function executeInstruction(line) {
 
         // RISC restriction: no memory in ALU
         if (currentArch === 'risc') {
-          const memTypes = ['var','addr','reg_ind','disp'];
+          const memTypes = ['var','addr','reg_ind','disp','auto_inc','auto_dec','indexed','base_idx','abs_ind','pc_rel'];
           if (memTypes.includes(s1.type)) return {...result, err:`[RISC] ${op}: "${args[args.length===2?0:1]}" accede a memoria. En RISC, primero hacé LOAD.`};
           if (memTypes.includes(s2.type)) return {...result, err:`[RISC] ${op}: "${args[args.length===2?1:2]}" accede a memoria. En RISC, primero hacé LOAD.`};
         }
