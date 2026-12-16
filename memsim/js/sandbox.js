@@ -24,7 +24,7 @@ function runSandbox() {
   const output = document.getElementById('output-exec');
 
   // Reset state
-  regs = { R0:0, R1:0, R2:0, R3:0, R4:0, R5:0, R6:0, R7:0 };
+  regs = createRegs();
   stack = [];
   modifiedRegs.clear(); modifiedMem.clear();
   highlightedRegs.clear(); highlightedMem.clear();
@@ -102,22 +102,42 @@ function runOcunsProgram(rawLines, output) {
     return null;
   }
 
-  // Helpers for OCUNS registers (R0-R15 mapped mod 8)
+  // Helpers for OCUNS registers (R0-R15 / R0-R9, RA-RF)
   function ocunsReg(tok) {
-    const m = tok?.trim().match(/^R(\d+)$/i);
-    if (!m) return null;
-    return 'R' + (parseInt(m[1]) % 8);
+    const t = tok?.trim();
+    if (!t) return null;
+    const mNum = t.match(/^R(\d+)$/i);
+    if (mNum) {
+      const n = parseInt(mNum[1], 10);
+      if (n < 0 || n > 15) return null;
+      return 'R' + n;
+    }
+    const mHex = t.match(/^R([A-F])$/i);
+    if (mHex) return 'R' + parseInt(mHex[1], 16);
+    return null;
   }
   function ocunsAddr(tok) {
-    const m = tok?.trim().match(/^(-?\d+|0x[0-9a-f]+)\(R(\d+)\)$/i);
+    const m = tok?.trim().match(/^(-?\d+|0x[0-9a-f]+)\(R(\d+|[A-F])\)$/i);
     if (!m) return null;
     const offset = parseInt(m[1], /^0x/i.test(m[1]) ? 16 : 10);
-    const rk = 'R' + (parseInt(m[2]) % 8);
-    const base = regs[rk] || 0;
+    const rn = /^[A-F]$/i.test(m[2]) ? parseInt(m[2], 16) : parseInt(m[2], 10);
+    if (rn < 0 || rn > 15) return null;
+    const rk = 'R' + rn;
+    const base = rk === 'R15' ? 0 : (regs[rk] || 0);
     return { addr: base + offset, reg: rk, offset };
   }
-  function getRegVal(rk) { return regs[rk] || 0; }
+  function parseOcunsImm(tok) {
+    if (!tok) return NaN;
+    const imm = tok.trim();
+    if (/^0x[0-9a-f]+$/i.test(imm)) return parseInt(imm, 16);
+    if (/^[0-9a-f]+h$/i.test(imm)) return parseInt(imm.slice(0, -1), 16);
+    if (/^-?\d+$/.test(imm)) return parseInt(imm, 10);
+    if (/^[0-9a-f]+$/i.test(imm)) return parseInt(imm, 16);
+    return NaN;
+  }
+  function getRegVal(rk) { return rk === 'R15' ? 0 : (regs[rk] || 0); }
   function setReg(rk, val) {
+    if (rk === 'R15') { regs.R15 = 0; return; } // RF (R15) cableado a 0
     regs[rk] = val & 0xFFFF;
     modifiedRegs.add(rk); highlightedRegs.add(rk);
   }
@@ -149,13 +169,14 @@ function runOcunsProgram(rawLines, output) {
   });
 
   while (PC < filtered.length && steps < MAX_STEPS && !halted) {
+    const currentPC = PC;
     steps++;
-    const rawLine = filtered[PC];
+    const rawLine = filtered[currentPC];
     const trimmed = (rawLine || '').trim();
 
     // Show label marker if this line has a label
-    if (labelsByLine[PC]) {
-      labelsByLine[PC].forEach(lbl => {
+    if (labelsByLine[currentPC]) {
+      labelsByLine[currentPC].forEach(lbl => {
         html += `<div style="font-family:var(--mono);font-size:10px;color:var(--purple);padding:2px 0 2px 4px;border-left:2px solid var(--purple);margin:2px 0;opacity:0.8">▸ ${escHtml(lbl)}:</div>`;
       });
     }
@@ -185,20 +206,19 @@ function runOcunsProgram(rawLines, output) {
       if (op === 'LDA') {
         // lda Rd, imm
         const rd = ocunsReg(args[0]);
-        if (!rd) { err = `lda: registro inválido "${args[0]}"`; }
+        if (!rd) { err = `lda: registro inválido "${args[0] || ''}" (usá R0–R15)`; }
         else {
-          // support hex immediates like 1F or 0x1F
-          let imm = args[1]?.trim() || '0';
-          const immVal = /^[0-9a-f]+h?$/i.test(imm) && !/^\d+$/.test(imm)
-            ? parseInt(imm.replace(/h$/i,''), 16)
-            : parseInt(imm, /^0x/i.test(imm) ? 16 : 10);
-          setReg(rd, isNaN(immVal) ? 0 : immVal);
-          msg = `PC=${PC} │ lda ${rd} ← ${isNaN(immVal)?imm:immVal}  (Formato II)`;
-          explain = `lda: ${rd} = ${isNaN(immVal)?imm:immVal} (inmediato). El registro recibe una constante directamente.`;
+          const immVal = parseOcunsImm(args[1]);
+          if (isNaN(immVal)) { err = `lda: inmediato inválido "${args[1] || ''}"`; }
+          else {
+            setReg(rd, immVal);
+            msg = `PC=${currentPC} │ lda ${rd} ← ${immVal & 0xFFFF}  (Formato II)`;
+            explain = `lda: ${rd} = ${immVal & 0xFFFF} (inmediato). El registro recibe una constante directamente.`;
+          }
         }
       } else if (op === 'LOAD') {
         const rd = ocunsReg(args[0]);
-        if (!rd) { err = `load: registro destino inválido "${args[0]}"`; }
+        if (!rd) { err = `load: registro destino inválido "${args[0] || ''}"`; }
         else {
           const mem_addr = ocunsAddr(args[1]);
           if (!mem_addr) { err = `load: sintaxis inválida. Usá: load Rd, offset(Rs)  ej: load R1, 0(R0)`; }
@@ -208,13 +228,13 @@ function runOcunsProgram(rawLines, output) {
             totalMemAccesses++;
             memAccess = 1;
             const vname = varAtAddr(mem_addr.addr) || `MEM[${mem_addr.addr}]`;
-            msg = `PC=${PC} │ load ${rd} ← MEM[${mem_addr.reg}(${getRegVal(mem_addr.reg)})+${mem_addr.offset}=${mem_addr.addr}]=${val}  (${vname})`;
+            msg = `PC=${currentPC} │ load ${rd} ← MEM[${mem_addr.reg}(${getRegVal(mem_addr.reg)})+${mem_addr.offset}=${mem_addr.addr}]=${val}  (${vname})`;
             explain = `load: ${rd} = MEM[${mem_addr.addr}] = ${val}. Modo base+desplazamiento. 1 acceso a memoria.`;
           }
         }
       } else if (op === 'STORE') {
         const rs = ocunsReg(args[0]);
-        if (!rs) { err = `store: registro fuente inválido "${args[0]}"`; }
+        if (!rs) { err = `store: registro fuente inválido "${args[0] || ''}"`; }
         else {
           const mem_addr = ocunsAddr(args[1]);
           if (!mem_addr) { err = `store: sintaxis inválida. Usá: store Rs, offset(Rd)  ej: store R1, 0(R0)`; }
@@ -225,64 +245,75 @@ function runOcunsProgram(rawLines, output) {
             totalMemAccesses++;
             memAccess = 1;
             const vname = varAtAddr(mem_addr.addr) || `MEM[${mem_addr.addr}]`;
-            msg = `PC=${PC} │ store MEM[${mem_addr.addr}](${vname}) ← ${rs}=${val}`;
+            msg = `PC=${currentPC} │ store MEM[${mem_addr.addr}](${vname}) ← ${rs}=${val}`;
             explain = `store: MEM[${mem_addr.addr}] = ${rs} = ${val}. Escribe en memoria. 1 acceso a memoria.`;
           }
         }
       } else if (['ADD','SUB','AND','XOR','LSH','RSH'].includes(op)) {
         const rd = ocunsReg(args[0]), rs = ocunsReg(args[1]), rt = ocunsReg(args[2]);
-        if (!rd || !rs || !rt) { err = `${op.toLowerCase()}: se necesitan 3 registros: ${op.toLowerCase()} Rd, Rs, Rt`; }
+        if (!rd || !rs || !rt) { err = `${op.toLowerCase()}: se necesitan 3 registros (R0–R15): ${op.toLowerCase()} Rd, Rs, Rt`; }
         else {
           const v1 = getRegVal(rs), v2 = getRegVal(rt);
           const res = aluOcuns(v1, v2, op);
           setReg(rd, res);
           const symOp = {ADD:'+',SUB:'−',AND:'AND',XOR:'XOR',LSH:'<<',RSH:'>>'}[op];
-          msg = `PC=${PC} │ ${op.toLowerCase()} ${rd} ← ${rs}(${v1}) ${symOp} ${rt}(${v2}) = ${res}`;
+          msg = `PC=${currentPC} │ ${op.toLowerCase()} ${rd} ← ${rs}(${v1}) ${symOp} ${rt}(${v2}) = ${res}`;
           explain = `${op.toLowerCase()}: R[${rd}] = ${v1} ${symOp} ${v2} = ${res}. ALU Formato I — 0 accesos a memoria.`;
         }
       } else if (op === 'INC') {
         const rd = ocunsReg(args[0]);
         if (!rd) { err = `inc: registro inválido`; }
         else {
-          const res = (getRegVal(rd) + 1) & 0xFFFF;
+          const prev = getRegVal(rd);
+          const res = (prev + 1) & 0xFFFF;
           setReg(rd, res);
-          msg = `PC=${PC} │ inc ${rd} = ${res-1} + 1 = ${res}  (Formato III)`;
+          msg = `PC=${currentPC} │ inc ${rd} = ${prev} + 1 = ${res}  (Formato III)`;
           explain = `inc: ${rd}++ = ${res}. Formato III, solo opcode + destino.`;
         }
       } else if (op === 'DEC') {
         const rd = ocunsReg(args[0]);
         if (!rd) { err = `dec: registro inválido`; }
         else {
-          const res = (getRegVal(rd) - 1 + 65536) & 0xFFFF;
+          const prev = getRegVal(rd);
+          const res = (prev - 1 + 65536) & 0xFFFF;
           setReg(rd, res);
-          msg = `PC=${PC} │ dec ${rd} = ${res+1} − 1 = ${res}  (Formato III)`;
+          msg = `PC=${currentPC} │ dec ${rd} = ${prev} − 1 = ${res}  (Formato III)`;
           explain = `dec: ${rd}-- = ${res}. Formato III.`;
         }
       } else if (op === 'JZ') {
         // jz Rd, label_or_offset
         const rd = ocunsReg(args[0]);
-        const val = rd ? getRegVal(rd) : 0;
-        const target = resolveTarget(args[1], PC);
-        const taken = val === 0;
-        if (taken && target !== null) { PC = target; jumped = true; }
-        msg = `PC=${PC} │ jz ${rd||'?'}=${val}: ${taken ? `== 0 → salto a "${args[1]}" (línea ${target})` : `≠ 0 → sin salto, continúa en PC=${PC+1}`}`;
-        explain = `jz: si ${rd}==0 salta. ${rd}=${val} → salto ${taken?'TOMADO':'no tomado'}.`;
+        const target = args[1] !== undefined ? resolveTarget(args[1], currentPC) : null;
+        if (!rd) { err = `jz: registro inválido "${args[0] || ''}"`; }
+        else if (target === null || isNaN(target)) { err = `jz: etiqueta/destino "${args[1] || ''}" no encontrado`; }
+        else {
+          const val = getRegVal(rd);
+          const taken = val === 0;
+          if (taken) { PC = target; jumped = true; }
+          msg = `PC=${currentPC} │ jz ${rd}=${val}: ${taken ? `== 0 → salto a "${args[1]}" (línea ${target})` : `≠ 0 → sin salto, continúa en PC=${currentPC+1}`}`;
+          explain = `jz: si ${rd}==0 salta. ${rd}=${val} → salto ${taken?'TOMADO':'no tomado'}.`;
+        }
       } else if (op === 'JG') {
-        // jg Rd, label_or_offset
+        // jg Rd, label_or_offset (signed 16-bit > 0)
         const rd = ocunsReg(args[0]);
-        const val = rd ? getRegVal(rd) : 0;
-        const target = resolveTarget(args[1], PC);
-        const taken = val > 0;
-        if (taken && target !== null) { PC = target; jumped = true; }
-        msg = `PC=${PC} │ jg ${rd||'?'}=${val}: ${taken ? `> 0 → salto a "${args[1]}" (línea ${target})` : `≤ 0 → sin salto, continúa en PC=${PC+1}`}`;
-        explain = `jg: si ${rd}>0 salta. ${rd}=${val} → salto ${taken?'TOMADO':'no tomado'}.`;
+        const target = args[1] !== undefined ? resolveTarget(args[1], currentPC) : null;
+        if (!rd) { err = `jg: registro inválido "${args[0] || ''}"`; }
+        else if (target === null || isNaN(target)) { err = `jg: etiqueta/destino "${args[1] || ''}" no encontrado`; }
+        else {
+          const val = getRegVal(rd);
+          const signedVal = toSigned16(val);
+          const taken = signedVal > 0;
+          if (taken) { PC = target; jumped = true; }
+          msg = `PC=${currentPC} │ jg ${rd}=${signedVal}: ${taken ? `> 0 → salto a "${args[1]}" (línea ${target})` : `≤ 0 → sin salto, continúa en PC=${currentPC+1}`}`;
+          explain = `jg: si ${rd}>0 salta. ${rd}=${signedVal} → salto ${taken?'TOMADO':'no tomado'}.`;
+        }
       } else if (op === 'JMP') {
         // jmp Rd  — salto incondicional al valor en Rd (como dirección de retorno)
         const rd = ocunsReg(args[0]);
         if (!rd) { err = `jmp: registro inválido`; }
         else {
           const target = getRegVal(rd);
-          msg = `PC=${PC} │ jmp ${rd} → PC = ${rd}=${target}  (retorno/salto incondicional)`;
+          msg = `PC=${currentPC} │ jmp ${rd} → PC = ${rd}=${target}  (retorno/salto incondicional)`;
           explain = `jmp: PC ← R[${rd}] = ${target}. Salto incondicional por registro (típico retorno de subrutina).`;
           PC = target; jumped = true;
         }
@@ -291,18 +322,18 @@ function runOcunsProgram(rawLines, output) {
         const rd = ocunsReg(args[0]);
         if (!rd) { err = `call: registro de retorno inválido`; }
         else {
-          const target = resolveTarget(args[1], PC);
-          if (target === null) { err = `call: etiqueta/destino "${args[1]}" no encontrado`; }
+          const target = args[1] !== undefined ? resolveTarget(args[1], currentPC) : null;
+          if (target === null || isNaN(target)) { err = `call: etiqueta/destino "${args[1] || ''}" no encontrado`; }
           else {
-            const retAddr = PC + 1;
+            const retAddr = currentPC + 1;
             setReg(rd, retAddr);
-            msg = `PC=${PC} │ call ${rd} ← ${retAddr} (retorno), PC → "${args[1]}" (línea ${target})`;
+            msg = `PC=${currentPC} │ call ${rd} ← ${retAddr} (retorno), PC → "${args[1]}" (línea ${target})`;
             explain = `call: guarda dirección de retorno ${retAddr} en ${rd}, salta a "${args[1]}". Como una llamada a función.`;
             PC = target; jumped = true;
           }
         }
       } else if (op === 'HLT') {
-        msg = `PC=${PC} │ hlt — CPU detenida ✓`;
+        msg = `PC=${currentPC} │ hlt — CPU detenida ✓`;
         explain = `hlt: detiene la ejecución. Formato III, opcode=F.`;
         halted = true;
       } else {
@@ -316,7 +347,7 @@ function runOcunsProgram(rawLines, output) {
       ? `<span style="font-family:var(--mono);font-size:9px;padding:1px 6px;border-radius:6px;background:rgba(255,166,87,0.18);border:1px solid rgba(255,166,87,0.45);color:var(--orange);margin-left:6px">🔁 ${memAccess} MEM</span>`
       : '';
 
-    const pcTag = `<span style="font-family:var(--mono);font-size:9px;padding:1px 5px;border-radius:4px;background:rgba(88,166,255,0.1);border:1px solid rgba(88,166,255,0.25);color:var(--cyan);margin-right:4px">PC${PC}</span>`;
+    const pcTag = `<span style="font-family:var(--mono);font-size:9px;padding:1px 5px;border-radius:4px;background:rgba(88,166,255,0.1);border:1px solid rgba(88,166,255,0.25);color:var(--cyan);margin-right:4px">PC${currentPC}</span>`;
 
     if (err) {
       html += outLine(`<span style="color:var(--pink)">${steps}</span>`, `<span class="msg err">✗ ${escHtml(err)}</span>`);
@@ -371,11 +402,11 @@ function printOcunsBinary(rawLines) {
     JMP:  0xC, INC:  0xD, DEC:  0xE, HLT:  0xF,
   };
 
-  // Normalize register token → number 0-7
+  // Normalize register token → number 0-15
   function regNum(tok) {
     if (!tok) return 0;
     const m = tok.trim().replace(',','').match(/^[Rr](\d+)$/);
-    return m ? parseInt(m[1]) % 8 : 0;
+    return m ? (parseInt(m[1], 10) & 0xF) : 0;
   }
 
   // Parse offset(Rs) → { offset, reg }
@@ -383,7 +414,7 @@ function printOcunsBinary(rawLines) {
     const m = (tok||'').trim().match(/^(-?\d+|0x[0-9a-f]+)\([Rr](\d+)\)$/i);
     if (!m) return null;
     const off = parseInt(m[1], /^0x/i.test(m[1]) ? 16 : 10);
-    return { offset: off & 0xFF, reg: parseInt(m[2]) % 8 };
+    return { offset: off & 0xFF, reg: parseInt(m[2], 10) & 0xF };
   }
 
   // First pass: build label→line map (counting only instruction lines)
@@ -933,10 +964,13 @@ hlt`
 lda   R0, 16
 load  R2, 0(R0)      ; R2 = a = 8
 load  R3, 2(R0)      ; R3 = b = 5
-; jz R3, offset → si R3==0 salta (offset en instrucción real)
-jz    R3, 3          ; R3=5 ≠ 0 → salto NO tomado
+jz    R3, es_cero    ; si R3 == 0 salta a es_cero
 add   R4, R2, R3     ; R4 = a + b = 13
 store R4, 4(R0)      ; c = 13
+hlt
+es_cero:
+lda   R4, 99
+store R4, 4(R0)      ; c = 99
 hlt`
     },
     {
@@ -949,23 +983,26 @@ lda   R0, 16
 load  R2, 0(R0)      ; R2 = a = 8
 load  R3, 2(R0)      ; R3 = b = 5
 sub   R4, R2, R3     ; R4 = a - b = 3
-jg    R4, 2          ; R4=3 > 0 → salto TOMADO (simulado)
-; (si no tomado, ejecutaría: sub R4, R3, R2)
+jg    R4, es_mayor   ; R4=3 > 0 → salto TOMADO
+sub   R4, R3, R2     ; (rama else: R4 = b - a)
+es_mayor:
 store R4, 4(R0)      ; c = 3
 hlt`
     },
     {
       label: '0CUNS — CALL: llamada a subrutina',
-      code: `; 0CUNS: call Rd, addr
-; Rd ← PC (guarda dirección de retorno)
-; PC ← addr (salta a la subrutina)
+      code: `; 0CUNS: call Rd, etiqueta + jmp Rd (retorno)
+; Rd ← PC+1 (guarda dirección de retorno)
+; PC ← etiqueta (salta a la subrutina)
 
 lda   R0, 16
 load  R2, 0(R0)      ; R2 = a = 8
-call  R7, 0x20       ; R7 = PC retorno, PC ← 0x20 (simulado)
-add   R4, R2, R2     ; (esto se ejecuta como "después del call")
+call  R7, sub_doble  ; R7 = retorno, salta a sub_doble
 store R4, 4(R0)      ; c = a * 2 = 16
-hlt`
+hlt
+sub_doble:
+add   R4, R2, R2     ; R4 = R2 + R2 = 16
+jmp   R7             ; retorna al punto después del call`
     },
     {
       label: '0CUNS — Ensamblado: instrucción Formato I',

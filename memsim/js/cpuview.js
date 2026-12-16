@@ -28,7 +28,7 @@ function updateSVGMem() {
     const col = isMod ? '#3fb950' : (vname ? '#ffa657' : '#8b949e');
     const bgCol = isMod ? 'rgba(63,185,80,0.12)' : (vname ? 'rgba(255,166,87,0.08)' : 'transparent');
     const y = i * 20;
-    html += `<rect x="0" y="${y}" width="200" height="18" rx="3" fill="${bgCol}" stroke="${isMod ? '#3fb950' : '#30363d'}" stroke-width="${isMod ? 1.5 : 0.5}"/>`;
+    html += `<rect class="svg-memory-cell${isMod ? ' mem-updated' : ''}" data-addr="${addr}" x="0" y="${y}" width="200" height="18" rx="3" fill="${bgCol}" stroke="${isMod ? '#3fb950' : '#30363d'}" stroke-width="${isMod ? 1.5 : 0.5}"/>`;
     html += `<text x="5" y="${y+13}" font-family="IBM Plex Mono,monospace" font-size="8" fill="#484f58">${addr.toString(16).toUpperCase()}</text>`;
     html += `<text x="45" y="${y+13}" font-family="IBM Plex Mono,monospace" font-size="9" fill="${col}" font-weight="${isMod ? 'bold' : 'normal'}">${val}</text>`;
     if (vname) html += `<text x="80" y="${y+13}" font-family="IBM Plex Mono,monospace" font-size="8" fill="#ffa657">[${vname}]</text>`;
@@ -44,6 +44,10 @@ function updateSVGStep(instr, result) {
   const marEl = document.getElementById('svg-mar');
   const lastAddr = result.memWrites?.[0]?.addr ?? result.readAddrs?.[0];
   if (marEl) marEl.textContent = lastAddr !== undefined ? '0x'+lastAddr.toString(16).toUpperCase() : '—';
+  const memCells = document.querySelectorAll('#svg-mem-cells [data-addr]');
+  memCells.forEach(cell => cell.classList.remove('mem-read', 'mem-write'));
+  result.readAddrs?.forEach(addr => document.querySelector(`#svg-mem-cells [data-addr="${addr}"]`)?.classList.add('mem-read'));
+  result.memWrites?.forEach(write => document.querySelector(`#svg-mem-cells [data-addr="${write.addr}"]`)?.classList.add('mem-write'));
   // Update MDR
   const mdrEl = document.getElementById('svg-mdr');
   if (mdrEl) {
@@ -53,20 +57,41 @@ function updateSVGStep(instr, result) {
   // Update ALU op display
   const tokens = instr.trim().split(/\s+/);
   const op = tokens[0].toUpperCase();
-  const aluOps = {ADD:'+',SUB:'−',MUL:'×',DIV:'÷',AND:'AND',OR:'OR',XOR:'XOR',SHL:'<<',SHR:'>>'};
+  const isMemory = (result.readAddrs?.length || 0) > 0 || (result.memWrites?.length || 0) > 0 || ['LOAD','LD','STORE','ST','PUSH','POP'].includes(op);
+  const isWrite = (result.memWrites?.length || 0) > 0 || ['STORE','ST','PUSH'].includes(op);
+  const isAlu = /^(ADD|SUB|MUL|MPY|DIV|AND|OR|XOR|SHL|SHR|LSH|RSH|INC|DEC|NOT|NEG)$/.test(op);
+  ['cpu-pc','cpu-ir','cpu-cu','cpu-regs','cpu-mar','cpu-mdr','cpu-alu','cpu-mem'].forEach(id => {
+    const component = document.getElementById(id);
+    if (component) component.classList.remove('cpu-hot', 'cpu-hot-mem', 'cpu-read', 'cpu-write');
+  });
+  ['bus-data','bus-addr'].forEach(id => document.getElementById(id)?.classList.remove('bus-hot','bus-read','bus-write'));
+  ['cpu-pc','cpu-ir','cpu-cu'].forEach(id => document.getElementById(id)?.classList.add('cpu-hot'));
+  if (isMemory) {
+    ['cpu-mar','cpu-mdr','cpu-mem','cpu-regs'].forEach(id => document.getElementById(id)?.classList.add('cpu-hot-mem', isWrite ? 'cpu-write' : 'cpu-read'));
+    document.getElementById('bus-data')?.classList.add('bus-hot', isWrite ? 'bus-write' : 'bus-read');
+    document.getElementById('bus-addr')?.classList.add('bus-hot', isWrite ? 'bus-write' : 'bus-read');
+  } else if (isAlu) {
+    ['cpu-regs','cpu-alu'].forEach(id => document.getElementById(id)?.classList.add('cpu-hot'));
+    document.getElementById('bus-data')?.classList.add('bus-hot');
+  } else {
+    document.getElementById('cpu-regs')?.classList.add('cpu-hot');
+  }
+  const aluOps = {ADD:'+',SUB:'−',MUL:'×',DIV:'÷',AND:'AND',OR:'OR',XOR:'XOR',SHL:'<<',SHR:'>>',LSH:'<<',RSH:'>>',INC:'+1',DEC:'−1'};
   const aluOpEl = document.getElementById('svg-alu-op');
   const aluResEl = document.getElementById('svg-alu-res');
   if (aluOpEl && aluOps[op]) {
     aluOpEl.textContent = aluOps[op];
     aluOpEl.style.fill = '#3fb950';
   } else if (aluOpEl) {
-    aluOpEl.textContent = op === 'LOAD' ? '📥' : op === 'STORE' ? '📤' : '';
+    aluOpEl.textContent = (op === 'LOAD' || op === 'LD' || op === 'LDA') ? '📥' : (op === 'STORE' || op === 'ST') ? '📤' : op;
     aluOpEl.style.fill = '#8b949e';
   }
   if (aluResEl) {
     const rw = result.regWrites?.[0];
     aluResEl.textContent = rw ? `${rw.reg}=${rw.val}` : '—';
   }
+  const cycleStatus = document.getElementById('cpu-cycle-status');
+  if (cycleStatus) cycleStatus.textContent = `${op} · ${isMemory ? (isWrite ? 'escribe en RAM' : 'lee desde RAM') : isAlu ? 'operación en ALU' : 'control / registros'}`;
 }
 
 // ══════════════════════════════════════════════════════════

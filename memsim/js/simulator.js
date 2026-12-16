@@ -6,9 +6,10 @@
 // the stack to infer what the program computes mathematically
 // ══════════════════════════════════════════════════════════
 function analyzeProgram(lines) {
-  const symRegs = { R0:'0', R1:'0', R2:'0', R3:'0', R4:'0', R5:'0', R6:'0', R7:'0' };
+  const symRegs = {};
+  const numRegs = {};
+  for (let i = 0; i < 16; i++) { symRegs['R'+i] = '0'; numRegs['R'+i] = 0; }
   const symMem  = {};
-  const numRegs = { R0:0, R1:0, R2:0, R3:0, R4:0, R5:0, R6:0, R7:0 };
   const numMem  = {};
 
   // Symbolic stack for 0-dir analysis — each entry: {sym, num}
@@ -213,50 +214,60 @@ function analyzeProgram(lines) {
       const line = rawLine.trim();
       if (!line || line.startsWith(';')) continue;
       const ci = line.indexOf(';');
-      const clean = ci>=0 ? line.slice(0,ci).trim() : line;
+      let clean = ci>=0 ? line.slice(0,ci).trim() : line;
       if (!clean) continue;
+      const lblM = clean.match(/^[A-Za-z_][A-Za-z0-9_]*:\s*(.*)/);
+      if (lblM) {
+        clean = lblM[1].trim();
+        if (!clean) continue;
+      }
 
       const tokens = clean.split(/\s+/);
       let op = tokens[0].toUpperCase();
-      if (op==='MPY'||op==='MULT'||op==='IMUL') op='MUL';
-      if (op==='LD'||op==='LDA') op='LOAD';
+      if (!isOcuns && (op==='MPY'||op==='MULT'||op==='IMUL')) op='MUL';
+      if (op==='LD') op='LOAD';
+      if (!isOcuns && op==='LDA') op='LOAD';
       if (op==='ST') op='STORE';
-      if (!isOcuns && op==='LSH') op='SHL';
-      if (!isOcuns && op==='RSH') op='SHR';
+      if (op==='LSH') op='SHL';
+      if (op==='RSH') op='SHR';
       if (op==='HLT'||op==='INC'||op==='DEC'||op==='JZ'||op==='JG'||op==='JMP'||op==='CALL') {
         // Handle OCUNS-only ops symbolically — skip silently for non-OCUNS archs
         if (!isOcuns) continue;
         if (op==='INC') {
           const rd = (tokens[1]||'').toUpperCase().replace(',','');
-          if (/^R\d+$/.test(rd)) {
-            const rk = 'R' + (parseInt(rd.slice(1)) % 8);
+          const m = rd.match(/^R(\d+)$/);
+          if (m && parseInt(m[1],10) <= 15) {
+            const rk = 'R' + parseInt(m[1],10);
             const prev = symRegs[rk] ?? '0';
             const prevN = numRegs[rk] ?? 0;
             symRegs[rk] = prev === '0' ? '1' : `${prev} + 1`;
-            numRegs[rk] = prevN + 1;
+            numRegs[rk] = (prevN + 1) & 0xFFFF;
             ops.push(`${rk} := ${symRegs[rk]}  (= ${numRegs[rk]})`);
           }
         } else if (op==='DEC') {
           const rd = (tokens[1]||'').toUpperCase().replace(',','');
-          if (/^R\d+$/.test(rd)) {
-            const rk = 'R' + (parseInt(rd.slice(1)) % 8);
+          const m = rd.match(/^R(\d+)$/);
+          if (m && parseInt(m[1],10) <= 15) {
+            const rk = 'R' + parseInt(m[1],10);
             const prev = symRegs[rk] ?? '0';
             const prevN = numRegs[rk] ?? 0;
             symRegs[rk] = `${prev} − 1`;
-            numRegs[rk] = prevN - 1;
+            numRegs[rk] = (prevN - 1 + 65536) & 0xFFFF;
             ops.push(`${rk} := ${symRegs[rk]}  (= ${numRegs[rk]})`);
           }
         } else if (op==='JZ') {
           const rd = (tokens[1]||'').toUpperCase().replace(',','');
-          const rk = 'R' + (parseInt((rd||'R0').slice(1)) % 8);
+          const m = rd.match(/^R(\d+)$/);
+          const rk = m ? ('R' + Math.min(15, parseInt(m[1],10))) : 'R0';
           const sym = symRegs[rk] ?? '?';
           const num = numRegs[rk] ?? 0;
           ops.push(`if (${sym}=${num}) == 0: salto  [jz — control de flujo]`);
         } else if (op==='JG') {
           const rd = (tokens[1]||'').toUpperCase().replace(',','');
-          const rk = 'R' + (parseInt((rd||'R0').slice(1)) % 8);
+          const m = rd.match(/^R(\d+)$/);
+          const rk = m ? ('R' + Math.min(15, parseInt(m[1],10))) : 'R0';
           const sym = symRegs[rk] ?? '?';
-          const num = numRegs[rk] ?? 0;
+          const num = toSigned16(numRegs[rk] ?? 0);
           ops.push(`if (${sym}=${num}) > 0: salto  [jg — control de flujo]`);
         } else if (op==='HLT') {
           ops.push(`[hlt] CPU detenida — fin del programa`);
@@ -269,17 +280,34 @@ function analyzeProgram(lines) {
       const args = tokens.slice(1).join(' ').split(',').map(t=>t.trim()).filter(Boolean);
       const arch = ARCH_DEFS[currentArch];
 
+      // OCUNS lda Rd, imm
+      if (isOcuns && op==='LDA' && args.length>=2) {
+        const m = args[0].match(/^R(\d+)$/i);
+        if (m && parseInt(m[1],10) <= 15) {
+          const rk = 'R' + parseInt(m[1],10);
+          const tok = args[1].trim();
+          let imm = NaN;
+          if (/^0x[0-9a-f]+$/i.test(tok)) imm = parseInt(tok, 16);
+          else if (/^[0-9a-f]+h$/i.test(tok)) imm = parseInt(tok.slice(0,-1), 16);
+          else imm = parseInt(tok, 10);
+          symRegs[rk] = isNaN(imm) ? args[1] : String(imm & 0xFFFF);
+          numRegs[rk] = isNaN(imm) ? 0 : (imm & 0xFFFF);
+          ops.push(`${rk} := ${symRegs[rk]}  (constante/dir. base)`);
+        }
+        continue;
+      }
+
       // OCUNS load: load Rd, offset(Rs)
       if (isOcuns && op==='LOAD') {
         if (args.length < 2) continue;
-        const rdTok = args[0];
-        const rn = parseInt(rdTok.replace(/[Rr]/,''));
-        const rk = 'R' + (rn % 8);
+        const rdM = args[0].match(/^R(\d+)$/i);
+        if (!rdM || parseInt(rdM[1],10) > 15) continue;
+        const rk = 'R' + parseInt(rdM[1],10);
         // parse offset(Rs)
-        const dispM = args[1].match(/^(-?\d+)\(R(\d+)\)$/i);
-        if (dispM) {
-          const offset = parseInt(dispM[1]);
-          const baseReg = 'R' + (parseInt(dispM[2]) % 8);
+        const dispM = args[1].match(/^(-?\d+|0x[0-9a-f]+)\(R(\d+)\)$/i);
+        if (dispM && parseInt(dispM[2],10) <= 15) {
+          const offset = parseInt(dispM[1], /^0x/i.test(dispM[1]) ? 16 : 10);
+          const baseReg = 'R' + parseInt(dispM[2],10);
           const baseVal = numRegs[baseReg] ?? 0;
           const addr = baseVal + offset;
           const varName = varAtAddr(addr) ?? `MEM[${addr}]`;
@@ -294,13 +322,13 @@ function analyzeProgram(lines) {
       // OCUNS store: store Rs, offset(Rd)
       if (isOcuns && op==='STORE') {
         if (args.length < 2) continue;
-        const rsTok = args[0];
-        const rsN = parseInt(rsTok.replace(/[Rr]/,''));
-        const rsk = 'R' + (rsN % 8);
-        const dispM = args[1].match(/^(-?\d+)\(R(\d+)\)$/i);
-        if (dispM) {
-          const offset = parseInt(dispM[1]);
-          const baseReg = 'R' + (parseInt(dispM[2]) % 8);
+        const rsM = args[0].match(/^R(\d+)$/i);
+        if (!rsM || parseInt(rsM[1],10) > 15) continue;
+        const rsk = 'R' + parseInt(rsM[1],10);
+        const dispM = args[1].match(/^(-?\d+|0x[0-9a-f]+)\(R(\d+)\)$/i);
+        if (dispM && parseInt(dispM[2],10) <= 15) {
+          const offset = parseInt(dispM[1], /^0x/i.test(dispM[1]) ? 16 : 10);
+          const baseReg = 'R' + parseInt(dispM[2],10);
           const baseVal = numRegs[baseReg] ?? 0;
           const addr = baseVal + offset;
           const varName = varAtAddr(addr) ?? `MEM[${addr}]`;
@@ -314,31 +342,19 @@ function analyzeProgram(lines) {
       }
 
       // OCUNS ALU: op Rd, Rs, Rt
-      if (isOcuns && ['ADD','SUB','AND','XOR','SHL','SHR','MUL'].includes(op)) {
+      if (isOcuns && ['ADD','SUB','AND','XOR','SHL','SHR'].includes(op)) {
         if (args.length < 3) continue;
-        const rdN = parseInt(args[0].replace(/[Rr]/,''));
-        const rsN = parseInt(args[1].replace(/[Rr]/,''));
-        const rtN = parseInt(args[2].replace(/[Rr]/,''));
-        const rdk = 'R' + (rdN % 8);
-        const rsk = 'R' + (rsN % 8);
-        const rtk = 'R' + (rtN % 8);
+        const rdM = args[0].match(/^R(\d+)$/i), rsM = args[1].match(/^R(\d+)$/i), rtM = args[2].match(/^R(\d+)$/i);
+        if (!rdM || !rsM || !rtM) continue;
+        const rdk = 'R' + parseInt(rdM[1],10);
+        const rsk = 'R' + parseInt(rsM[1],10);
+        const rtk = 'R' + parseInt(rtM[1],10);
         const s1 = { sym: symRegs[rsk] ?? '0', num: numRegs[rsk] ?? 0 };
         const s2 = { sym: symRegs[rtk] ?? '0', num: numRegs[rtk] ?? 0 };
         const res = aluSym(s1.sym, s2.sym, op, s1.num, s2.num);
         symRegs[rdk] = res.sym; numRegs[rdk] = res.num;
-        const opStr = {ADD:'+',SUB:'−',AND:'AND',XOR:'XOR',SHL:'<<',SHR:'>>',MUL:'×'}[op];
+        const opStr = {ADD:'+',SUB:'−',AND:'AND',XOR:'XOR',SHL:'<<',SHR:'>>'}[op];
         ops.push(`${rdk} := ${s1.sym} ${opStr} ${s2.sym}  =  ${res.sym}  (= ${res.num})`);
-        continue;
-      }
-
-      // OCUNS lda (treated as LOAD for imm)
-      if (isOcuns && op==='LOAD' && args.length>=2 && !/\(/.test(args[1])) {
-        const rdN = parseInt(args[0].replace(/[Rr]/,''));
-        const rk = 'R' + (rdN % 8);
-        const imm = parseInt(args[1]);
-        symRegs[rk] = isNaN(imm) ? args[1] : String(imm);
-        numRegs[rk] = isNaN(imm) ? 0 : imm;
-        ops.push(`${rk} := ${symRegs[rk]}  (constante/dir. base)`);
         continue;
       }
 
@@ -536,7 +552,7 @@ function randomizeMem() {
   // ensure vars have reasonable non-zero values
   Object.values(vars).forEach(a => writeMem(a, Math.floor(Math.random()*20)+1));
   modifiedMem.clear();
-  regs = { R0:0, R1:0, R2:0, R3:0, R4:0, R5:0, R6:0, R7:0 };
+  regs = createRegs();
   modifiedRegs.clear(); highlightedRegs.clear(); highlightedMem.clear();
   renderMemGrid(); renderRegs(); renderVarBindings();
 }
@@ -548,7 +564,7 @@ function resetAll() {
   varNames = ['a','b','c','d'];
   writeMem(vars.a, 8); writeMem(vars.b, 5); writeMem(vars.c, 0); writeMem(vars.d, 3);
   for (let i = 4; i < MEM_SIZE; i++) mem[i] = Math.floor(Math.random()*50);
-  regs = { R0:0, R1:0, R2:0, R3:0, R4:0, R5:0, R6:0, R7:0 };
+  regs = createRegs();
   stack = [];
   modifiedRegs.clear(); highlightedRegs.clear(); modifiedMem.clear(); highlightedMem.clear();
   renderMemGrid(); renderRegs(); renderVarBindings();
@@ -748,16 +764,21 @@ function executeInstruction(line) {
 
   // ── ALIAS / EQUIVALENCES (case-insensitive, cross-architecture) ──
   // Note: toUpperCase() already handled above, so these are all uppercase keys
+  const isOcunsArch = !!ARCH_DEFS[currentArch]?.ocuns;
   const OP_ALIASES = {
     'LD': 'LOAD',
     // LDA: stays LDA — for ocuns handled natively; for others falls to LOAD handler
     'ST': 'STORE',
-    'MPY': 'MUL', 'IMUL': 'MUL', 'MULT': 'MUL',
     'IADD': 'ADD',
     // LSH/RSH are OCUNS mnemonics; map to SHL/SHR in non-OCUNS archs
-    'LSH': ARCH_DEFS[currentArch]?.ocuns ? 'LSH' : 'SHL',
-    'RSH': ARCH_DEFS[currentArch]?.ocuns ? 'RSH' : 'SHR',
+    'LSH': isOcunsArch ? 'LSH' : 'SHL',
+    'RSH': isOcunsArch ? 'RSH' : 'SHR',
   };
+  if (!isOcunsArch) {
+    OP_ALIASES['MPY'] = 'MUL';
+    OP_ALIASES['IMUL'] = 'MUL';
+    OP_ALIASES['MULT'] = 'MUL';
+  }
   if (OP_ALIASES[op]) op = OP_ALIASES[op];
 
   const result = { ok:false, op, args, memWrites:[], regWrites:[], readAddrs:[], readRegs:[], comment };
@@ -788,6 +809,7 @@ function executeInstruction(line) {
       const ALU_OPS0 = ['ADD','SUB','MUL','DIV','AND','OR','XOR','SHL','SHR'];      if (op === 'PUSH') {
         if (args.length < 1) return {...result, err:`PUSH necesita 1 operando: PUSH var`};
         const src = resolveOperand(args[0]);
+        if (src.type === 'unknown') return {...result, err:`Operando desconocido: "${args[0]}"`};
         const val = src.val;
         stack.push(val);
         if (src.addr !== undefined) result.readAddrs = [src.addr];
@@ -798,13 +820,12 @@ function executeInstruction(line) {
       } else if (op === 'POP') {
         if (stack.length === 0) return {...result, err:`POP: la pila está vacía`};
         if (args.length < 1) return {...result, err:`POP necesita 1 destino: POP var`};
-        const val = stack.pop();
         const dst = resolveOperand(args[0]);
         const addr = dst.addr ?? addrOfVar(args[0]);
-        if (addr !== null && addr !== undefined) {
-          writeMem(addr, val);
-          result.memWrites = [{addr, val}];
-        }
+        if (addr === null || addr === undefined) return {...result, err:`Destino desconocido en POP: "${args[0]}"`};
+        const val = stack.pop();
+        writeMem(addr, val);
+        result.memWrites = [{addr, val}];
         result.msg = `POP → ${args[0]} = ${val}  ┃ prof=${stack.length}`;
         result.explain = `[0-dir] POP: extrae ${val} de la cima de la pila y lo guarda en ${args[0]}.`;
         result.mathExpr = `${args[0]} := stack.pop() = ${val}`;
@@ -848,40 +869,51 @@ function executeInstruction(line) {
           case 'AND': return a&b;
           case 'XOR': return a^b;
           case 'LSH': case 'LDA_SHIFT': return (a<<b)&0xFFFF;
-          case 'RSH': return (a>>b)&0xFFFF;
+          case 'RSH': return (a>>>b)&0xFFFF;
           default: return a;
         }
       }
-      // Resolve 0CUNS register: R0-R15 (we use R0-R7 for display)
+      // Resolve 0CUNS register: R0-R15
       function ocunsReg(tok) {
-        const m = tok.match(/^R(\d+)$/i);
+        const m = tok?.trim().match(/^R(\d+)$/i);
         if (!m) return null;
-        const n = parseInt(m[1]);
-        // Map R0-R7 directly, R8-R15 → R0-R7 (mod 8) for display
-        return 'R' + (n % 8);
+        const n = parseInt(m[1], 10);
+        if (n < 0 || n > 15) return null;
+        return 'R' + n;
       }
       // Resolve offset(Rx) addressing
       function ocunsAddr(tok) {
-        const m = tok.match(/^(-?\d+)\(R(\d+)\)$/i);
+        const m = tok?.trim().match(/^(-?\d+|0x[0-9a-f]+)\(R(\d+)\)$/i);
         if (!m) return null;
-        const offset = parseInt(m[1]);
-        const rn = 'R' + (parseInt(m[2]) % 8);
+        const offset = parseInt(m[1], /^0x/i.test(m[1]) ? 16 : 10);
+        const rnNum = parseInt(m[2], 10);
+        if (rnNum < 0 || rnNum > 15) return null;
+        const rn = 'R' + rnNum;
         const base = regs[rn] || 0;
         return { addr: base + offset, reg: rn, offset };
+      }
+      function parseOcunsImm(tok) {
+        if (!tok) return NaN;
+        const imm = tok.trim();
+        if (/^0x[0-9a-f]+$/i.test(imm)) return parseInt(imm, 16);
+        if (/^[0-9a-f]+h$/i.test(imm)) return parseInt(imm.slice(0,-1), 16);
+        if (/^-?\d+$/.test(imm)) return parseInt(imm, 10);
+        if (/^[0-9a-f]+$/i.test(imm)) return parseInt(imm, 16);
+        return NaN;
       }
 
       if (op === 'LDA') {
         // lda Rd, imm  → R[d] = imm
         if (args.length < 2) return {...result, err:`lda: se necesita lda Rd, valor`};
         const rd = ocunsReg(args[0]);
-        if (!rd) return {...result, err:`lda: registro inválido "${args[0]}"`};
-        const imm = parseInt(args[1]);
+        if (!rd) return {...result, err:`lda: registro inválido "${args[0]}" (usá R0–R15)`};
+        const imm = parseOcunsImm(args[1]);
         if (isNaN(imm)) return {...result, err:`lda: inmediato inválido "${args[1]}"`};
         regs[rd] = imm & 0xFFFF;
         result.regWrites = [{reg:rd, val:regs[rd]}];
-        result.msg = `[0CUNS] lda ${rd} ← ${imm}  (Formato II: opcode=8, d=${rd}, addr=${imm})`;
-        result.explain = `[0CUNS] lda: carga el valor inmediato ${imm} en el registro ${rd}. Instrucción Formato II: solo opcode + destino + constante de 8 bits.`;
-        result.mathExpr = `${rd} := ${imm}`;
+        result.msg = `[0CUNS] lda ${rd} ← ${regs[rd]}  (Formato II: opcode=8, d=${rd}, addr=${regs[rd]})`;
+        result.explain = `[0CUNS] lda: carga el valor inmediato ${regs[rd]} en el registro ${rd}. Instrucción Formato II: solo opcode + destino + constante de 8 bits.`;
+        result.mathExpr = `${rd} := ${regs[rd]}`;
         result.ok = true;
       } else if (op === 'LOAD') {
         // load Rd, offset(Rs)  → R[d] = MEM[R[s] + offset]
@@ -914,19 +946,17 @@ function executeInstruction(line) {
         result.explain = `[0CUNS] store: escribe ${rs}=${val} en memoria dirección ${mem_addr.addr}. Formato I: mem[R[d]+offset] ← R[s].`;
         result.mathExpr = (vname ? vname : `MEM[${mem_addr.addr}]`) + ` := ${rs} (= ${val})`;
         result.ok = true;
-      } else if (['ADD','SUB','AND','XOR','LSH','RSH','MUL'].includes(op)) {
+      } else if (['ADD','SUB','AND','XOR','LSH','RSH'].includes(op)) {
         // OP Rd, Rs, Rt  → R[d] = R[s] OP R[t]  (Formato I)
         if (args.length < 3) return {...result, err:`${op.toLowerCase()}: se necesitan 3 registros: ${op.toLowerCase()} Rd, Rs, Rt`};
         const rd = ocunsReg(args[0]), rs = ocunsReg(args[1]), rt = ocunsReg(args[2]);
-        if (!rd||!rs||!rt) return {...result, err:`${op.toLowerCase()}: registro inválido`};
+        if (!rd||!rs||!rt) return {...result, err:`${op.toLowerCase()}: registro inválido (usá R0–R15)`};
         const v1 = regs[rs]||0, v2 = regs[rt]||0;
-        const aluOp = op === 'MUL' ? 'MUL_OCUNS' : op;
-        function aluMulOcuns(a,b) { return (a*b)&0xFFFF; }
-        const res = op === 'MUL' ? aluMulOcuns(v1,v2) : aluOcuns(v1, v2, op);
+        const res = aluOcuns(v1, v2, op);
         regs[rd] = res;
         result.regWrites = [{reg:rd, val:res}];
         result.readRegs = [rs, rt];
-        const symOp2 = {ADD:'+',SUB:'-',AND:'AND',XOR:'XOR',LSH:'<<',RSH:'>>',MUL:'×'}[op];
+        const symOp2 = {ADD:'+',SUB:'-',AND:'AND',XOR:'XOR',LSH:'<<',RSH:'>>'}[op];
         result.msg = `[0CUNS] ${op.toLowerCase()} ${rd} ← ${rs}(${v1}) ${symOp2} ${rt}(${v2}) = ${res}  (Formato I)`;
         result.explain = `[0CUNS] ${op.toLowerCase()}: R[${rd}] = R[${rs}] ${symOp2} R[${rt}] = ${v1} ${symOp2} ${v2} = ${res}. Formato I: 4 campos de 4 bits.`;
         result.mathExpr = `${rd} := ${rs}(${v1}) ${symOp2} ${rt}(${v2}) = ${res}`;
@@ -935,10 +965,11 @@ function executeInstruction(line) {
         if (args.length < 1) return {...result, err:`inc: se necesita inc Rd`};
         const rd = ocunsReg(args[0]);
         if (!rd) return {...result, err:`inc: registro inválido`};
-        const res = ((regs[rd]||0) + 1) & 0xFFFF;
+        const prev = regs[rd]||0;
+        const res = (prev + 1) & 0xFFFF;
         regs[rd] = res;
         result.regWrites = [{reg:rd, val:res}];
-        result.msg = `[0CUNS] inc ${rd} ← ${rd}(${res-1}) + 1 = ${res}  (Formato III)`;
+        result.msg = `[0CUNS] inc ${rd} ← ${rd}(${prev}) + 1 = ${res}  (Formato III)`;
         result.explain = `[0CUNS] inc: incrementa ${rd} en 1. Formato III: solo opcode + registro destino.`;
         result.mathExpr = `${rd} := ${rd} + 1 = ${res}`;
         result.ok = true;
@@ -946,49 +977,53 @@ function executeInstruction(line) {
         if (args.length < 1) return {...result, err:`dec: se necesita dec Rd`};
         const rd = ocunsReg(args[0]);
         if (!rd) return {...result, err:`dec: registro inválido`};
-        const res = ((regs[rd]||0) - 1 + 65536) & 0xFFFF;
+        const prev = regs[rd]||0;
+        const res = (prev - 1 + 65536) & 0xFFFF;
         regs[rd] = res;
         result.regWrites = [{reg:rd, val:res}];
-        result.msg = `[0CUNS] dec ${rd} ← ${rd} - 1 = ${res}  (Formato III)`;
+        result.msg = `[0CUNS] dec ${rd} ← ${rd}(${prev}) - 1 = ${res}  (Formato III)`;
         result.explain = `[0CUNS] dec: decrementa ${rd} en 1. Formato III: solo opcode + registro destino.`;
         result.mathExpr = `${rd} := ${rd} - 1 = ${res}`;
         result.ok = true;
       } else if (op === 'JZ') {
         if (args.length < 2) return {...result, err:`jz: se necesita jz Rd, offset`};
         const rd = ocunsReg(args[0]);
-        const val = regs[rd||'R0']||0;
+        if (!rd) return {...result, err:`jz: registro inválido "${args[0]}"`};
+        const val = regs[rd]||0;
         const taken = val === 0;
-        result.msg = `[0CUNS] jz: ${rd}=${val} ${taken?'== 0 → salto TOMADO (simulado)':'≠ 0 → salto NO tomado'}`;
-        result.explain = `[0CUNS] jz (jump if zero): si ${rd}==0 → PC += ${args[1]}. Actualmente ${rd}=${val}, salto ${taken?'tomado':'no tomado'}. Formato II.`;
+        result.msg = `[0CUNS] jz: ${rd}=${val} ${taken?'== 0 → salto TOMADO':'≠ 0 → salto NO tomado'}`;
+        result.explain = `[0CUNS] jz (jump if zero): si ${rd}==0 → PC = ${args[1]}. Actualmente ${rd}=${val}, salto ${taken?'tomado':'no tomado'}. Formato II.`;
         result.ok = true;
       } else if (op === 'JG') {
         if (args.length < 2) return {...result, err:`jg: se necesita jg Rd, offset`};
         const rd = ocunsReg(args[0]);
-        const val = regs[rd||'R0']||0;
+        if (!rd) return {...result, err:`jg: registro inválido "${args[0]}"`};
+        const val = toSigned16(regs[rd]||0);
         const taken = val > 0;
-        result.msg = `[0CUNS] jg: ${rd}=${val} ${taken?'> 0 → salto TOMADO (simulado)':'≤ 0 → salto NO tomado'}`;
-        result.explain = `[0CUNS] jg (jump if greater): si ${rd}>0 → PC += ${args[1]}. Actualmente ${rd}=${val}, salto ${taken?'tomado':'no tomado'}. Formato II.`;
+        result.msg = `[0CUNS] jg: ${rd}=${val} ${taken?'> 0 → salto TOMADO':'≤ 0 → salto NO tomado'}`;
+        result.explain = `[0CUNS] jg (jump if greater): si ${rd}>0 → PC = ${args[1]}. Actualmente ${rd}=${val}, salto ${taken?'tomado':'no tomado'}. Formato II.`;
         result.ok = true;
       } else if (op === 'JMP') {
         if (args.length < 1) return {...result, err:`jmp: se necesita jmp Rd`};
         const rd = ocunsReg(args[0]);
-        const addr = regs[rd||'R0']||0;
-        result.msg = `[0CUNS] jmp: salto a dirección ${rd}=${addr} (Formato III — simulado)`;
+        if (!rd) return {...result, err:`jmp: registro inválido "${args[0]}"`};
+        const addr = regs[rd]||0;
+        result.msg = `[0CUNS] jmp: salto a dirección ${rd}=${addr} (Formato III)`;
         result.explain = `[0CUNS] jmp: PC ← R[d] = ${addr}. Salto incondicional por registro. Formato III.`;
         result.ok = true;
       } else if (op === 'CALL') {
         if (args.length < 2) return {...result, err:`call: se necesita call Rd, addr`};
         const rd = ocunsReg(args[0]);
-        const addr = parseInt(args[1]);
-        result.msg = `[0CUNS] call: ${rd} ← PC (dirección retorno), PC ← ${addr} (Formato II — simulado)`;
-        result.explain = `[0CUNS] call: guarda PC en ${rd} y salta a ${addr}. Similar a una llamada de función.`;
+        if (!rd) return {...result, err:`call: registro inválido "${args[0]}"`};
+        result.msg = `[0CUNS] call: ${rd} ← PC+1 (dirección retorno), PC ← ${args[1]} (Formato II)`;
+        result.explain = `[0CUNS] call: guarda PC+1 en ${rd} y salta a ${args[1]}. Similar a una llamada de función.`;
         result.ok = true;
       } else if (op === 'HLT') {
         result.msg = `[0CUNS] hlt: CPU detenida (Formato III, opcode=F)`;
-        result.explain = `[0CUNS] hlt: detiene la ejecución de la CPU. Siempre el último instrucción de un programa 0CUNS.`;
+        result.explain = `[0CUNS] hlt: detiene la ejecución de la CPU. Siempre la última instrucción de un programa 0CUNS.`;
         result.ok = true;
       } else {
-        return {...result, err:`[0CUNS] Instrucción desconocida: "${op}". Usá: lda/LDA, load/ld, store/st, add, sub, and, xor, lsh, rsh, mpy/mul, inc, dec, jz, jg, jmp, call, hlt`};
+        return {...result, err:`[0CUNS] Instrucción desconocida: "${op}". Las 16 ops son — F-I: add sub and xor lsh rsh load store · F-II: lda jz jg call · F-III: jmp inc dec hlt. (mpy/mul/div NO existen en 0CUNS)`};
       }
       return result;
     }
@@ -1006,7 +1041,7 @@ function executeInstruction(line) {
         regs['R0'] = val;
         result.regWrites = [{reg:'R0', val}];
         if (src.addr !== undefined) result.readAddrs = [src.addr];
-        const label = src.type==='var' ? src.name : `MEM[${src.addr}]`;
+        const label = src.type==='var' ? src.name : src.type==='imm' ? '#'+src.val : `MEM[${src.addr}]`;
         result.msg = `ACC ← ${label} = ${val}`;
         result.explain = `[1-dir] LOAD: ACC = ${label} = ${val}. El Acumulador (R0) recibe el valor — no se escribe explícitamente.`;
         result.mathExpr = `ACC := ${src.type==='var'?src.name:label} (= ${val})`;
@@ -1088,6 +1123,7 @@ function executeInstruction(line) {
       if (isAcc) {
         if (args.length < 1) return {...result, err:`MOV (1-dir): necesita 1 operando  →  MOV #n`};
         const src = resolveOperand(args[0]);
+        if (src.type === 'unknown') return {...result, err:`Operando desconocido: ${src.raw}`};
         let val;
         if (src.type === 'imm') val = src.val;
         else if (src.type === 'reg') val = regs[src.name];
@@ -1103,6 +1139,7 @@ function executeInstruction(line) {
         const dst = args[0].toUpperCase();
         if (!/^R[0-7]$/.test(dst)) return {...result, err:`Destino inválido: "${dst}". Usá R0-R7`};
         const src = resolveOperand(args[1]);
+        if (src.type === 'unknown') return {...result, err:`Operando desconocido: ${src.raw}`};
         let val;
         if (src.type === 'imm') val = src.val;
         else if (src.type === 'reg') val = regs[src.name];
@@ -1142,9 +1179,11 @@ function executeInstruction(line) {
       // ── addr1_5 / addr2: OP Rd, src → Rd = Rd OP src (destructive) ──
       else if (def.maxAluOperands === 2 || def.selfModify) {
         if (args.length < 2) return {...result, err:`${op} necesita 2 argumentos: ${op} Rdest, src`};
+        if (args.length > 2) return {...result, err:`[${def.name}] ${op} acepta exactamente 2 operandos: ${op} Rdest, src`};
         const dst = args[0].toUpperCase();
         if (!/^R[0-7]$/.test(dst)) return {...result, err:`Destino inválido: "${dst}". Usá R0-R7`};
         const src = resolveOperand(args[1]);
+        if (src.type === 'unknown') return {...result, err:`Operando desconocido: ${src.raw}`};
         const v1 = regs[dst];
         const v2 = src.type==='reg' ? regs[src.name] : src.val;
         const res = alu(v1, v2, op);
@@ -1165,12 +1204,15 @@ function executeInstruction(line) {
 
         let s1, s2;
         if (args.length === 2) {
+          if (currentArch === 'risc') return {...result, err:`[RISC] ${op} requiere 3 operandos: ${op} Rdest, Rs1, Rs2`};
           s1 = resolveOperand(dst);
           s2 = resolveOperand(args[1]);
         } else {
           s1 = resolveOperand(args[1]);
           s2 = resolveOperand(args[2]);
         }
+        if (s1.type === 'unknown') return {...result, err:`Operando desconocido: ${s1.raw}`};
+        if (s2.type === 'unknown') return {...result, err:`Operando desconocido: ${s2.raw}`};
 
         // RISC restriction: no memory in ALU
         if (currentArch === 'risc') {

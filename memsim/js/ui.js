@@ -26,6 +26,7 @@ function switchTab(name) {
     const sb = document.getElementById('stepper-arch-badge');
     if (sb) sb.value = currentArch;
     updateSVGRegs(); updateSVGMem();
+    if (!stepperStepCount) updateStepperDiagram('', {});
   }
   if (name === 'cpuview') {
     updateSVGRegs(); updateSVGMem();
@@ -323,11 +324,11 @@ function renderOpsTable() {
     <thead><tr><th>Modo</th><th>Sintaxis</th><th>Efecto</th><th>Ejemplo (${def.name})</th><th>Disponible</th></tr></thead>
     <tbody>`;
   const addrModes = [
-    { name:'Inmediato',        syntax:'#n',      effect:'valor literal n',                  ex: arch==='addr1'?'ADD #5':'ADD R1, R2, #5',          avail:'ok' },
-    { name:'Por registro',     syntax:'Rn',      effect:'valor de Rn',                       ex: arch==='addr1'?'ADD R1':'ADD R3, R1, R2',            avail:'ok' },
-    { name:'Directo (var)',    syntax:'var/addr', effect:'MEM[var]',                          ex: arch==='addr1'?'LOAD a':'LOAD R1, a',                avail:'ok' },
-    { name:'Indirecto (reg)',  syntax:'(Rn)',     effect:'MEM[Rn] — Rn contiene la dir.',    ex:'LOAD R2, (R1)',    avail: arch==='addr1'?'neu':'ok' },
-    { name:'Desplazamiento',  syntax:'n(Rn)',    effect:'MEM[Rn + n]',                       ex:'LOAD R2, 2(R1)',   avail: ['risc','cisc','addr2','addr3'].includes(arch)?'ok':'neu' },
+    { name:'Inmediato',        syntax: arch==='ocuns'?'imm (lda)':'#n',      effect:'valor literal n',                  ex: arch==='addr1'?'ADD #5':arch==='ocuns'?'lda R1, 0x10':'ADD R1, R2, #5',          avail:'ok' },
+    { name:'Por registro',     syntax:'Rn',      effect:'valor de Rn',                       ex: arch==='addr1'?'ADD R1':arch==='ocuns'?'add R3, R1, R2':'ADD R3, R1, R2',            avail:'ok' },
+    { name:'Directo (var)',    syntax:'var/addr', effect:'MEM[var]',                          ex: arch==='addr1'?'LOAD a':'LOAD R1, a',                avail: arch==='ocuns'?'bad':'ok' },
+    { name:'Indirecto (reg)',  syntax:'(Rn)',     effect:'MEM[Rn] — Rn contiene la dir.',    ex:'LOAD R2, (R1)',    avail: arch==='addr1'?'neu':arch==='ocuns'?'bad':'ok' },
+    { name:'Desplazamiento',  syntax:'n(Rn)',    effect:'MEM[Rn + n]',                       ex: arch==='ocuns'?'load R2, 2(R1)':'LOAD R2, 2(R1)',   avail: ['risc','cisc','addr2','addr3','ocuns'].includes(arch)?'ok':'neu' },
   ];
   addrModes.forEach(m => {
     html += `<tr>
@@ -412,7 +413,7 @@ STORE R1, c       ; Guardar resultado
 
 ; O incluso más directo:
 LOAD R1, a        ; También se puede usar estilo RISC
-ADD  R1, b        ; R1 = R1 + MEM[b]  (1.5-dir implícito)
+ADD  R1, b        ; R1 = R1 + MEM[b]  (estilo 2 direcciones)
 STORE R1, c`,
     pros: ['Menos instrucciones para tareas complejas','Código más compacto (menos bytes)','Más fácil programar en assembler','Compatible con software antiguo (x86)'],
     cons: ['Hardware más complejo (decodificador más grande)','Difícil de hacer pipeline eficiente','Instrucciones de distinto largo complican el fetch'],
@@ -429,7 +430,8 @@ STORE R1, c`,
       { text: 'PUSH var: empuja MEM[var] a la pila  |  POP var: saca TOS y lo guarda en MEM[var]', key: true },
       { text: 'Las instrucciones son muy cortas (solo el opcode, sin operandos)', key: false },
       { text: 'El orden de PUSH importa: PUSH a; PUSH b; SUB → TOS-1 - TOS = a - b', key: false },
-      { text: 'DUP duplica el tope  |  SWAP intercambia los dos primeros elementos', key: false },
+      { text: 'DUP duplica el tope (clave en parciales para optimizar profundidad de pila sin recalcular subexpresiones)', key: false },
+      { text: 'SWAP intercambia los dos primeros elementos', key: false },
     ],
     workflow: `; Para calcular c = a + b en 0-dir:
 PUSH a            ; pila ← MEM[a]
@@ -507,7 +509,7 @@ STORE R1, c`,
     name: '2 Direcciones — Dos Operandos',
     tagline: 'Dos operandos explícitos · Destino destructivo · Estilo x86',
     color: '#e3b341',
-    intro: 'La arquitectura de 2 direcciones es el modelo más común en la historia (estilo x86/ARM antiguo). Dos operandos explícitos, pero el destino también es fuente: ADD R1, R2 hace R1 = R1 + R2. El valor original de R1 se pierde.',
+    intro: 'La arquitectura de 2 direcciones es muy común en la historia (estilo x86 / ARM Thumb-1). Dos operandos explícitos, pero el destino también es fuente: ADD R1, R2 hace R1 = R1 + R2. El valor original de R1 se pierde.',
     rules: [
       { text: 'OP Rd, src2 → Rd = Rd OP src2  (Rd es destino Y primer fuente)', key: true },
       { text: 'ADD R1, R2 → R1 = R1 + R2  (R1 sobrescrito)', key: true },
@@ -537,12 +539,14 @@ ADD  R3, R2       ; R3 = a + b (desde copia)`,
     color: '#22d3ee',
     intro: '0CUNS es una ISA educativa compacta de 16 bits diseñada para enseñar los conceptos fundamentales de arquitectura. Tiene exactamente 16 instrucciones (opcodes 0x0–0xF), 3 formatos de instrucción fija de 16 bits, y 16 registros de propósito general. Su arquitectura es tipo RISC: solo load y store acceden a memoria, con modo de direccionamiento base+offset.',
     rules: [
-      { text: 'Instrucciones de 16 bits. Formato I: op(4)|d(4)|s(4)|t(4). Formato II: op(4)|d(4)|addr(8). Formato III: op(4)|d(4)|pad(8)', key: true },
-      { text: 'lda Rd, imm → carga constante de 8 bits en registro (Formato II)', key: true },
-      { text: 'load Rd, offset(Rs) → Rd = MEM[Rs + offset]  |  store Rs, offset(Rd) → MEM[Rd + offset] = Rs', key: true },
-      { text: 'ALU opera siempre sobre 3 registros: add Rd, Rs, Rt → Rd = Rs + Rt (Formato I)', key: false },
-      { text: 'inc Rd y dec Rd son Formato III: solo opcode + destino, sin operandos extra', key: false },
-      { text: 'jz Rd, addr: salta si Rd==0 | jg Rd, addr: salta si Rd>0 (Formato II)', key: false },
+      { text: 'Instrucciones de 16 bits (4 dígitos hex) en memoria de 256 bytes (0x00–0xFF, 1 byte por celda en complemento a 2). PC de 8 bits (mod 256)', key: true },
+      { text: 'Formato I: op(4)|d(4)|s(4)|t(4). Formato II: op(4)|d(4)|addr(8). Formato III: op(4)|d(4)|pad(8)', key: true },
+      { text: '16 registros de 8 bits (R0–R9, RA–RF). RF (R15) está cableado a 0 (siempre vale 0, ignora escrituras)', key: true },
+      { text: 'E/S mapeada en memoria en 0xFF: leer/escribir en 0xFF accede a entrada/salida estándar', key: true },
+      { text: 'lda Rd, imm → carga constante de 8 bits (0x00–0xFF) en registro (Formato II)', key: false },
+      { text: 'load Rd, off(Rs) → Rd = MEM[Rs + off]  |  store Rs, off(Rd) → MEM[Rd + off] = Rs', key: false },
+      { text: 'jz/jg son saltos RELATIVOS (PC ← PC + offset). call Rd, addr es ABSOLUTO (Rd ← PC; PC ← addr); se retorna con jmp Rd', key: true },
+      { text: 'Sin MUL/DIV: multiplicar por 2ⁿ con lsh y dividir por 2ⁿ con rsh', key: false },
     ],
     workflow: `; Para calcular c = a + b en 0CUNS:
 lda   R1, 16         ; R1 = 0x10 (dirección base, Formato II)
@@ -560,7 +564,7 @@ and   R4, R2, R3     ; a & b bit a bit
 store R4, 4(R1)
 hlt`,
     pros: ['ISA ultra-simple: solo 16 instrucciones','3 formatos regulares: fácil de implementar en hardware','Instrucciones de tamaño fijo (16 bits)','Ideal para entender cómo se decodifica hardware real'],
-    cons: ['Pocas instrucciones: no hay MUL, DIV, OR, NOR','Solo 8 bits de inmediato (lda carga máx 255)','No hay modo de pila nativo (hay que simularlo)','16 registros visibles pero en este sim solo R0-R7'],
+    cons: ['Pocas instrucciones: no hay MUL, DIV, OR, NOR','Solo 8 bits de inmediato (lda carga máx 255)','No hay modo de pila nativo (hay que simularlo)'],
     realWorld: 'Arquitecturas educativas tipo LC-3 (Patt & Patel), RISC-V bare-metal, diseños de CPU en Verilog/VHDL universitarios',
   },
   {
@@ -596,10 +600,19 @@ function renderGuide() {
   const container = document.getElementById('guide-content');
   if (!container) return;
 
-  // Put current arch first
-  const sorted = [...GUIDE_DATA].sort((a,b) => a.arch === currentArch ? -1 : b.arch === currentArch ? 1 : 0);
+  const groups = [
+    { id: 'register', title: 'Operandos en registros', subtitle: 'RISC y CISC · cómo la CPU obtiene los datos' },
+    { id: 'operand', title: 'Arquitecturas por operandos', subtitle: 'Pila, acumulador y formatos de 1, 1.5, 2 y 3 direcciones' },
+    { id: 'educational', title: 'ISA educativa', subtitle: 'Una máquina pequeña para aprender el ciclo completo' },
+  ];
+  const categoryFor = arch => arch === 'risc' || arch === 'cisc' ? 'register' : arch === 'ocuns' ? 'educational' : 'operand';
 
-  container.innerHTML = sorted.map((g, i) => {
+  container.innerHTML = groups.map(group => {
+    const items = GUIDE_DATA
+      .filter(g => categoryFor(g.arch) === group.id)
+      .sort((a, b) => a.arch === currentArch ? -1 : b.arch === currentArch ? 1 : 0);
+    if (!items.length) return '';
+    const cards = items.map(g => {
     const isActive = g.arch === currentArch;
     return `<div class="guide-card ${isActive ? 'open' : ''}" id="guide-card-${g.arch}">
       <div class="guide-card-header" onclick="toggleGuide('${g.arch}')">
@@ -614,6 +627,7 @@ function renderGuide() {
         <span class="guide-arrow">▶</span>
       </div>
       <div class="guide-body">
+        <div class="guide-detail-grid">
         <div class="guide-section">
           <div class="guide-section-label">Concepto</div>
           <div style="font-size:12px;color:var(--text2);line-height:1.7;background:var(--bg3);padding:12px;border-radius:6px;border-left:3px solid ${g.color}">${escHtml(g.intro)}</div>
@@ -645,6 +659,7 @@ function renderGuide() {
           <div class="guide-section-label">Ejemplos del mundo real</div>
           <div style="font-family:var(--mono);font-size:11px;color:var(--text3);background:var(--bg3);border-radius:5px;padding:8px 12px">${escHtml(g.realWorld)}</div>
         </div>
+        </div>
         <div style="margin-top:12px">
           <button class="btn btn-ghost btn-sm" onclick="setArch('${g.arch}');document.getElementById('arch-select').value='${g.arch}';switchTab('sandbox')" style="border-color:${g.color}44;color:${g.color}">
             ▶ Practicar en Sandbox con ${ARCH_DEFS[g.arch].name}
@@ -652,7 +667,37 @@ function renderGuide() {
         </div>
       </div>
     </div>`;
+    }).join('');
+    return `<section class="guide-group-section" data-guide-section="${group.id}">
+      <header class="guide-group-heading"><div><h2>${group.title}</h2><p>${group.subtitle}</p></div><span>${items.length} ${items.length === 1 ? 'modelo' : 'modelos'}</span></header>
+      <div class="guide-card-grid">${cards}</div>
+    </section>`;
   }).join('');
+  filterGuideCards();
+}
+
+let currentGuideFilter = 'all';
+function filterGuideCards(group, button) {
+  if (group) currentGuideFilter = group;
+  if (button) {
+    document.querySelectorAll('.guide-filter').forEach(item => item.classList.toggle('active', item === button));
+  } else {
+    document.querySelectorAll('.guide-filter').forEach(item => item.classList.toggle('active', item.dataset.guideFilter === currentGuideFilter));
+  }
+  const query = (document.getElementById('guide-search')?.value || '').trim().toLocaleLowerCase();
+  let visibleCount = 0;
+  document.querySelectorAll('.guide-card').forEach(card => {
+    const groupMatch = currentGuideFilter === 'all' || card.closest('[data-guide-section]')?.dataset.guideSection === currentGuideFilter;
+    const textMatch = !query || card.textContent.toLocaleLowerCase().includes(query);
+    const visible = groupMatch && textMatch;
+    card.hidden = !visible;
+    if (visible) visibleCount++;
+  });
+  document.querySelectorAll('.guide-group-section').forEach(section => {
+    section.hidden = !section.querySelector('.guide-card:not([hidden])');
+  });
+  const empty = document.getElementById('guide-empty-state');
+  if (empty) empty.hidden = visibleCount > 0;
 }
 
 function toggleGuide(arch) {
@@ -787,7 +832,7 @@ function renderOCUNSTable() {
       <div style="width:48px;height:48px;background:rgba(34,211,238,0.15);border:2px solid rgba(34,211,238,0.4);border-radius:10px;display:flex;align-items:center;justify-content:center;font-family:var(--mono);font-size:14px;font-weight:700;color:#22d3ee">0C</div>
       <div>
         <div style="font-size:18px;font-weight:800;color:#22d3ee;font-family:var(--mono)">0CUNS</div>
-        <div style="font-size:11px;color:var(--text3);font-family:var(--mono)">Zero-address Compact Universal Nano-processor Set</div>
+        <div style="font-size:11px;color:var(--text3);font-family:var(--mono)">Organización de Computadoras — UNS (ISA educativa de 16 bits)</div>
       </div>
       <div style="margin-left:auto;display:flex;gap:8px">
         <span style="font-family:var(--mono);font-size:10px;font-weight:700;padding:4px 10px;border-radius:8px;background:rgba(34,211,238,0.12);border:1px solid rgba(34,211,238,0.3);color:#22d3ee">16-bit ISA</span>
@@ -825,6 +870,27 @@ function renderOCUNSTable() {
   });
   html += `</div>`;
 
+  // 0CUNS Key Exam Specs
+  html += `
+  <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:24px">
+    <div style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:10px 12px">
+      <div style="font-family:var(--mono);font-size:9px;color:#22d3ee;font-weight:700;margin-bottom:3px">MEMORIA Y PC</div>
+      <div style="font-size:11px;color:var(--text2)">256 bytes (<code>0x00–0xFF</code>), 1 byte c/u (C2). PC de 8 bits (envuelve mod 256).</div>
+    </div>
+    <div style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:10px 12px">
+      <div style="font-family:var(--mono);font-size:9px;color:#3fb950;font-weight:700;margin-bottom:3px">REGISTRO RF (R15)</div>
+      <div style="font-size:11px;color:var(--text2)">Cableado a <strong>0</strong>: siempre lee <code>0</code> y descarta escrituras.</div>
+    </div>
+    <div style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:10px 12px">
+      <div style="font-family:var(--mono);font-size:9px;color:#ffa657;font-weight:700;margin-bottom:3px">E/S EN 0xFF</div>
+      <div style="font-size:11px;color:var(--text2)">Memory-mapped I/O: leer/escribir <code>0xFF</code> usa entrada/salida estándar.</div>
+    </div>
+    <div style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:10px 12px">
+      <div style="font-family:var(--mono);font-size:9px;color:#f78166;font-weight:700;margin-bottom:3px">SALTOS Y SUBRUTINAS</div>
+      <div style="font-size:11px;color:var(--text2)"><code>jz/jg</code> son relativos (<code>PC+off</code>); <code>call</code> es absoluto y vuelve con <code>jmp Rd</code>.</div>
+    </div>
+  </div>`;
+
   // Instruction table
   html += `
   <div style="font-family:var(--mono);font-size:9px;letter-spacing:2.5px;text-transform:uppercase;color:var(--text3);margin-bottom:10px;display:flex;align-items:center;gap:10px">
@@ -861,7 +927,7 @@ function renderOCUNSTable() {
 
   const ADDR_MODES_FULL = [
     { name:'Registro',          mnemonic:'Ri',          op:'Ri',              example:'ADD R1, R2, R3',      desc:'El operando es el valor del registro Ri directamente. El más rápido — no accede a memoria.' },
-    { name:'Registro Indirecto',mnemonic:'(Ri)',         op:'M[Ri]',           example:'LOAD R2, (R1)',       desc:'El registro Ri contiene la DIRECCIÓN de memoria donde está el operando. Dos accesos: primero leer Ri, luego leer M[Ri].' },
+    { name:'Registro Indirecto',mnemonic:'(Ri)',         op:'M[Ri]',           example:'LOAD R2, (R1)',       desc:'El registro Ri contiene la DIRECCIÓN de memoria donde está el operando. 1 acceso a memoria: lee la dirección desde el registro interno Ri y luego accede a M[Ri].' },
     { name:'Absoluto',          mnemonic:'addr',         op:'M[addr]',         example:'LOAD R1, 0x20',       desc:'La instrucción contiene la dirección exacta de memoria donde está el dato. Directo pero rígido (no dinámico).' },
     { name:'Absoluto Indirecto',mnemonic:'(addr)',        op:'M[M[addr]]',      example:'LOAD R1, (0x20)',     desc:'La instrucción tiene una dirección, en esa dirección hay OTRA dirección donde está el dato real. Doble indirección.' },
     { name:'Inmediato',         mnemonic:'#const',       op:'const',           example:'MOV R1, #42',         desc:'El operando es una CONSTANTE literal dentro de la instrucción. No accede a memoria. Ej: cargar el número 5 directamente.' },
@@ -871,6 +937,7 @@ function renderOCUNSTable() {
     { name:'Base',              mnemonic:'Ri(addr)',     op:'M[Ri + addr]',    example:'LOAD R2, R1(8)',      desc:'El registro Ri actúa como base, addr es el desplazamiento. Ideal para acceder a campos de estructuras/registros.' },
     { name:'Indexado',          mnemonic:'addr(Ri)',     op:'M[addr + Ri]',    example:'LOAD R2, 0x100(R3)', desc:'La dirección base es fija (addr), el registro es el índice variable. Clásico para arrays: dirección_base + índice.' },
     { name:'Base Indexado',     mnemonic:'Ri(Rj)',       op:'M[Ri + Rj]',      example:'LOAD R3, R1(R2)',    desc:'Dos registros: uno como base, otro como índice. Ambos dinámicos. Máxima flexibilidad para matrices 2D o structs con índice variable.' },
+    { name:'Pre-indexado Ind.', mnemonic:'@addr(Ri)',    op:'M[M[addr + Ri]]', example:'MOV R3, @0x300(R1)', desc:'Primero suma addr + Ri para obtener la dirección del puntero, luego desreferencia esa dirección para acceder al dato real (2 accesos a memoria). Muy tomado en parciales.' },
   ];
 
   html += `<div style="display:flex;flex-direction:column;gap:10px;margin-bottom:24px">`;
@@ -881,7 +948,7 @@ function renderOCUNSTable() {
     html += `<div style="background:var(--bg2);border:1px solid var(--border);border-left:3px solid ${c};border-radius:8px;padding:14px 16px;display:grid;grid-template-columns:160px 100px 160px 1fr;gap:12px;align-items:start">
       <div>
         <div style="font-size:12px;font-weight:700;color:${c};margin-bottom:2px">${escHtml(m.name)}</div>
-        <div style="font-family:var(--mono);font-size:9px;letter-spacing:1px;text-transform:uppercase;color:var(--text3)">${i+1} de 11</div>
+        <div style="font-family:var(--mono);font-size:9px;letter-spacing:1px;text-transform:uppercase;color:var(--text3)">${i+1} de ${ADDR_MODES_FULL.length}</div>
       </div>
       <div>
         <div style="font-family:var(--mono);font-size:9px;color:var(--text3);margin-bottom:2px">Sintaxis</div>
@@ -897,6 +964,27 @@ function renderOCUNSTable() {
   });
   html += `</div>`;
 
+  // 0CUNS Key Exam Specs
+  html += `
+  <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:24px">
+    <div style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:10px 12px">
+      <div style="font-family:var(--mono);font-size:9px;color:#22d3ee;font-weight:700;margin-bottom:3px">MEMORIA Y PC</div>
+      <div style="font-size:11px;color:var(--text2)">256 bytes (<code>0x00–0xFF</code>), 1 byte c/u (C2). PC de 8 bits (envuelve mod 256).</div>
+    </div>
+    <div style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:10px 12px">
+      <div style="font-family:var(--mono);font-size:9px;color:#3fb950;font-weight:700;margin-bottom:3px">REGISTRO RF (R15)</div>
+      <div style="font-size:11px;color:var(--text2)">Cableado a <strong>0</strong>: siempre lee <code>0</code> y descarta escrituras.</div>
+    </div>
+    <div style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:10px 12px">
+      <div style="font-family:var(--mono);font-size:9px;color:#ffa657;font-weight:700;margin-bottom:3px">E/S EN 0xFF</div>
+      <div style="font-size:11px;color:var(--text2)">Memory-mapped I/O: leer/escribir <code>0xFF</code> usa entrada/salida estándar.</div>
+    </div>
+    <div style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:10px 12px">
+      <div style="font-family:var(--mono);font-size:9px;color:#f78166;font-weight:700;margin-bottom:3px">SALTOS Y SUBRUTINAS</div>
+      <div style="font-size:11px;color:var(--text2)"><code>jz/jg</code> son relativos (<code>PC+off</code>); <code>call</code> es absoluto y vuelve con <code>jmp Rd</code>.</div>
+    </div>
+  </div>`;
+
   // Visual summary legend
   html += `
   <div style="font-family:var(--mono);font-size:9px;letter-spacing:2.5px;text-transform:uppercase;color:var(--text3);margin-bottom:10px;display:flex;align-items:center;gap:10px">
@@ -906,7 +994,7 @@ function renderOCUNSTable() {
   <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:20px">
     <div style="background:rgba(63,185,80,0.07);border:1px solid rgba(63,185,80,0.25);border-radius:8px;padding:12px">
       <div style="font-family:var(--mono);font-size:10px;font-weight:700;color:var(--green);margin-bottom:6px">0 accesos a MEM</div>
-      <div style="font-size:11px;color:var(--text2)">Registro (#Ri), Inmediato (#const)</div>
+      <div style="font-size:11px;color:var(--text2)">Registro (Ri), Inmediato (#const)</div>
       <div style="font-size:10px;color:var(--text3);margin-top:4px">Los datos están en registros o en la instrucción misma</div>
     </div>
     <div style="background:rgba(88,166,255,0.07);border:1px solid rgba(88,166,255,0.25);border-radius:8px;padding:12px">
@@ -915,8 +1003,8 @@ function renderOCUNSTable() {
     </div>
     <div style="background:rgba(255,166,87,0.07);border:1px solid rgba(255,166,87,0.25);border-radius:8px;padding:12px">
       <div style="font-family:var(--mono);font-size:10px;font-weight:700;color:var(--orange);margin-bottom:6px">2 accesos a MEM</div>
-      <div style="font-size:11px;color:var(--text2)">Absoluto Indirecto</div>
-      <div style="font-size:10px;color:var(--text3);margin-top:4px">Lee la dirección, luego lee el dato</div>
+      <div style="font-size:11px;color:var(--text2)">Absoluto Indirecto, Pre-indexado Indirecto</div>
+      <div style="font-size:10px;color:var(--text3);margin-top:4px">Lee la dirección (puntero), luego lee/escribe el dato</div>
     </div>
   </div>`;
 
@@ -973,6 +1061,14 @@ function renderOCUNSTable() {
         <div style="font-size:11px;color:var(--text2)"><span style="font-family:var(--mono);color:#3fb950">R1</span> &nbsp;→ el <strong>valor</strong> almacenado en el registro R1</div>
         <div style="font-size:11px;color:var(--text2)"><span style="font-family:var(--mono);color:#22d3ee">M[R1]</span> → el <strong>valor en memoria</strong> cuya dirección está en R1</div>
         <div style="font-size:11px;color:var(--text2)"><span style="font-family:var(--mono);color:#bc8cff">M[M[R1]]</span> → doble indirección: R1 apunta a un puntero que apunta al dato</div>
+      </div>
+    </div>
+    <div style="margin-top:12px;background:rgba(88,166,255,0.06);border:1px solid rgba(88,166,255,0.2);border-radius:6px;padding:10px 14px">
+      <div style="font-family:var(--mono);font-size:10px;font-weight:700;color:#58a6ff;margin-bottom:6px">📝 Tips de Parcial — Trazas y Conteo de Accesos</div>
+      <div style="font-size:11px;color:var(--text2);line-height:1.7">
+        • <strong>Convención <code>MOV dest, src</code>:</strong> el primer operando es el destino y el segundo la fuente.<br>
+        • <strong><code>xxxx(R)</code> vs <code>@xxxx(R)</code>:</strong> <code>0300(R1)</code> accede a <code>M[0300 + R1]</code> (1 acceso); <code>@0300(R1)</code> accede a <code>M[M[0300 + R1]]</code> (2 accesos).<br>
+        • <strong>Conteo de accesos a memoria de datos:</strong> registros e inmediatos = 0; directo, reg. indirecto, indexado/base = 1; doble indirección = 2.
       </div>
     </div>
   </div>`;
@@ -1076,6 +1172,75 @@ let stepperHalted = false;
 let stepperRegsSnap = {};
 let stepperLabels = {};
 
+function updateStepperDiagram(instr, result = {}) {
+  const op = (instr.trim().match(/^\w+/)?.[0] || '').toUpperCase();
+  const reads = result.readAddrs || [];
+  const writes = result.memWrites || [];
+  const regWrites = result.regWrites || [];
+  const isStack = op === 'PUSH' || op === 'POP';
+  const isWrite = writes.length > 0 || ['STORE', 'ST', 'PUSH'].includes(op);
+  const isRead = reads.length > 0 || ['LOAD', 'LD', 'POP'].includes(op);
+  const isMemory = isRead || isWrite;
+  const isBranch = /^(JMP|JZ|JG|CALL|RET)$/.test(op);
+  const isAlu = /^(ADD|SUB|MUL|MPY|DIV|AND|OR|XOR|SHL|SHR|LSH|RSH|INC|DEC|NOT|NEG)$/.test(op);
+  const nodes = ['pc', 'ir', 'cu', 'regs', 'alu', 'memreg', 'ram'];
+  nodes.forEach(name => document.getElementById(`flow-${name}`)?.classList.remove('is-active', 'is-read', 'is-write'));
+  ['fetch', 'control', 'alu', 'mem', 'ram'].forEach(name => document.getElementById(`flow-link-${name}`)?.classList.remove('is-active', 'is-read', 'is-write'));
+
+  const active = name => document.getElementById(`flow-${name}`)?.classList.add('is-active');
+  const link = (name, state = 'is-active') => document.getElementById(`flow-link-${name}`)?.classList.add(state);
+  const summary = document.getElementById('step-flow-summary');
+  const irValue = document.getElementById('flow-ir-value');
+  const pcValue = document.getElementById('flow-pc-value');
+  const setText = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
+
+  if (!instr.trim()) {
+    ['flow-pc-value','flow-ir-value','flow-cu-value','flow-regs-value','flow-alu-value','flow-memreg-value','flow-ram-value'].forEach((id, i) => {
+      setText(id, ['0','—','Lista','Sin cambios','En espera','Dirección / dato','Datos del programa'][i]);
+    });
+    setText('flow-ram-label', 'MEMORIA');
+    setText('flow-ram-name', 'RAM');
+    if (summary) summary.textContent = 'Esperando la primera instrucción';
+  } else {
+    ['pc','ir','cu'].forEach(active);
+    link('fetch'); link('control');
+    if (isMemory) ['memreg','ram'].forEach(active);
+    if (isAlu || regWrites.length || isBranch) active('regs');
+    if (isAlu) active('alu');
+    if (isMemory) {
+      const state = isWrite ? 'is-write' : 'is-read';
+      ['memreg','ram'].forEach(name => document.getElementById(`flow-${name}`)?.classList.add(state));
+      link('mem', state); link('ram', state);
+    } else if (isAlu) {
+      link('alu');
+    }
+    setText('flow-cu-value', `${op} · ${isMemory ? (isWrite ? 'escritura' : 'lectura') : isAlu ? 'operación ALU' : isBranch ? 'control de flujo' : 'registro'}`);
+    setText('flow-regs-value', regWrites.length ? regWrites.map(w => `${w.reg} ← ${w.val}`).join(' · ') : (isAlu ? 'Operandos fuente' : 'Sin escritura'));
+    const aluResult = regWrites[0] ? `${regWrites[0].reg} = ${regWrites[0].val}` : (isAlu ? op : 'No interviene');
+    setText('flow-alu-value', aluResult);
+    const addr = writes[0]?.addr ?? reads[0];
+    const mdr = writes[0]?.val ?? (reads.length ? readMem(reads[0]) : null);
+    setText('flow-ram-label', isStack ? 'PILA' : 'MEMORIA');
+    setText('flow-ram-name', isStack ? 'STACK' : 'RAM');
+    setText('flow-memreg-value', isStack ? `SP · ${stack.length} elemento${stack.length === 1 ? '' : 's'}` : addr === undefined ? 'Sin acceso a memoria' : `MAR 0x${addr.toString(16).toUpperCase()} · MDR ${mdr ?? '—'}`);
+    setText('flow-ram-value', isStack ? `${stack.length} elemento${stack.length === 1 ? '' : 's'} en pila` : writes.length ? `MEM[0x${writes[0].addr.toString(16).toUpperCase()}] ← ${writes[0].val}` : reads.length ? `MEM[0x${reads[0].toString(16).toUpperCase()}] → ${mdr}` : 'Sin acceso en este paso');
+    if (summary) summary.textContent = isStack ? (op === 'PUSH' ? 'El valor se agrega al tope de la pila' : 'El valor sale del tope de la pila') : isWrite ? 'El dato sale de la CPU y se guarda en RAM' : isRead ? 'El dato viaja desde RAM hacia un registro' : isAlu ? 'La ALU calcula con datos que ya están en registros' : isBranch ? 'La unidad de control decide la próxima instrucción' : op === 'HLT' ? 'El procesador detiene la ejecución' : 'La instrucción actualiza el estado del procesador';
+  }
+
+  if (irValue) irValue.textContent = instr.trim() ? instr.trim().slice(0, 20) : '—';
+  if (pcValue) pcValue.textContent = String(stepperPC);
+  const memory = document.getElementById('step-viz-memory');
+  if (memory) {
+    const hitAddresses = new Set([...reads, ...writes.map(w => w.addr)]);
+    memory.innerHTML = Array.from({ length: 8 }, (_, i) => {
+      const address = MEM_BASE + i;
+      const name = varAtAddr(address);
+      const hit = hitAddresses.has(address);
+      return `<span class="step-memory-cell ${hit ? (writes.some(w => w.addr === address) ? 'is-write' : 'is-read') : ''}"><small>0x${address.toString(16).toUpperCase()}${name ? ` · ${escHtml(name)}` : ''}</small><strong>${escHtml(String(mem[i] ?? 0))}</strong></span>`;
+    }).join('');
+  }
+}
+
 function stepperReset() {
   stepperLines = (document.getElementById('stepper-code').value || '').split('\n');
   stepperPC = 0;
@@ -1088,7 +1253,7 @@ function stepperReset() {
     const m = line.trim().match(/^([a-zA-Z_][a-zA-Z0-9_]*):\s*/);
     if (m) stepperLabels[m[1].toLowerCase()] = i;
   });
-  regs = { R0:0, R1:0, R2:0, R3:0, R4:0, R5:0, R6:0, R7:0 };
+  regs = createRegs();
   stack = [];
   modifiedRegs.clear(); highlightedRegs.clear(); modifiedMem.clear(); highlightedMem.clear();
   renderRegs(); renderMemGrid();
@@ -1102,6 +1267,7 @@ function stepperReset() {
   document.getElementById('step-btn').disabled = false;
   updateSVGRegs();
   updateSVGMem();
+  updateStepperDiagram('', {});
   highlightStepperLine(-1);
 }
 
@@ -1154,28 +1320,67 @@ function stepperNext() {
 
   const line = stepperLines[stepperPC];
   const ci = line.indexOf(';');
-  const clean = (ci >= 0 ? line.slice(0, ci) : line).trim();
+  let clean = (ci >= 0 ? line.slice(0, ci) : line).trim();
+  const lblMatch = clean.match(/^([a-zA-Z_][a-zA-Z0-9_]*):\s*(.*)/);
+  if (lblMatch) {
+    clean = lblMatch[2].trim();
+  }
   if (!clean) { stepperPC++; stepperNext(); return; }
 
   highlightStepperLine(stepperPC);
-
-  // Execute
-  const prevRegs = {...regs};
-  const prevMem = [...mem];
 
   modifiedRegs.clear(); highlightedRegs.clear(); modifiedMem.clear(); highlightedMem.clear();
   const result = executeInstruction(clean);
 
   // Apply results
+  let jumped = false;
+  let nextPC = stepperPC + 1;
   if (result.ok) {
     result.regWrites?.forEach(w => { regs[w.reg] = w.val; modifiedRegs.add(w.reg); });
     result.memWrites?.forEach(w => { writeMem(w.addr, w.val); modifiedMem.add(w.addr); });
     const memAccess = (result.readAddrs?.length || 0) + (result.memWrites?.length || 0);
     stepperMemAccesses += memAccess;
+
+    // Handle 0CUNS control-flow jumps in stepper
+    if (ARCH_DEFS[currentArch]?.ocuns) {
+      const tokens = clean.split(/\s+/);
+      const op = tokens[0].toUpperCase();
+      const args = tokens.slice(1).join(' ').split(',').map(t => t.trim()).filter(Boolean);
+      const resolveStepperTarget = (tok) => {
+        if (!tok) return null;
+        const t = tok.trim();
+        if (stepperLabels[t.toLowerCase()] !== undefined) return stepperLabels[t.toLowerCase()];
+        if (/^0x[0-9a-f]+$/i.test(t)) return parseInt(t, 16);
+        const n = parseInt(t, 10);
+        return isNaN(n) ? null : n;
+      };
+      if (op === 'JZ') {
+        const rd = args[0]?.toUpperCase();
+        const target = resolveStepperTarget(args[1]);
+        if (rd && (regs[rd] || 0) === 0 && target !== null) { nextPC = target; jumped = true; }
+      } else if (op === 'JG') {
+        const rd = args[0]?.toUpperCase();
+        const target = resolveStepperTarget(args[1]);
+        if (rd && toSigned16(regs[rd] || 0) > 0 && target !== null) { nextPC = target; jumped = true; }
+      } else if (op === 'JMP') {
+        const rd = args[0]?.toUpperCase();
+        if (rd && regs[rd] !== undefined) { nextPC = regs[rd]; jumped = true; }
+      } else if (op === 'CALL') {
+        const rd = args[0]?.toUpperCase();
+        const target = resolveStepperTarget(args[1]);
+        if (rd && target !== null) {
+          regs[rd] = stepperPC + 1;
+          modifiedRegs.add(rd);
+          result.regWrites = [{ reg: rd, val: regs[rd] }];
+          nextPC = target;
+          jumped = true;
+        }
+      }
+    }
   }
 
   stepperStepCount++;
-  stepperPC++;
+  stepperPC = nextPC;
 
   // Check HLT
   if (result.msg?.includes('hlt') || result.msg?.includes('HLT') || result.msg?.includes('detenida')) {
@@ -1209,6 +1414,7 @@ function stepperNext() {
   updateSVGRegs();
   updateSVGMem();
   updateSVGStep(clean, result);
+  updateStepperDiagram(clean, result);
 }
 
 function stepperRunAll() {

@@ -4,7 +4,13 @@
 const MEM_SIZE = 32;
 const MEM_BASE = 0x10;
 let mem = new Array(MEM_SIZE).fill(0);
-let regs = { R0:0, R1:0, R2:0, R3:0, R4:0, R5:0, R6:0, R7:0 };
+function createRegs(arch = currentArch) {
+  const count = (arch === 'ocuns') ? 16 : 8;
+  const r = {};
+  for (let i = 0; i < count; i++) r['R' + i] = 0;
+  return r;
+}
+let regs = createRegs('risc');
 // Variable addresses (fixed offsets from base) — now dynamic
 let vars = { a: MEM_BASE+0, b: MEM_BASE+2, c: MEM_BASE+4, d: MEM_BASE+6 };
 let varNames = ['a','b','c','d']; // ordered list
@@ -119,6 +125,9 @@ const ARCH_DEFS = {
 
 function setArch(arch) {
   currentArch = arch;
+  regs = createRegs(arch);
+  modifiedRegs.clear(); highlightedRegs.clear();
+  if (typeof renderRegs === 'function') renderRegs();
   const def = ARCH_DEFS[arch];
   // Update body theme class
   document.body.className = `arch-${arch}`;
