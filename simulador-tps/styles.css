@@ -123,3 +123,56 @@ body[data-mode="dark"][data-course="3"] { --accent: #f4a100; --accent-dark: #d7a
 body[data-mode="dark"][data-course="4"] { --accent: #0fb5ff; --accent-dark: #72ef9c; --accent-soft: #1c3540; }
 body[data-mode="dark"][data-course="5"] { --accent: #a73ef2; --accent-dark: #d3adf0; --accent-soft: #33243f; }
 body[data-mode="dark"][data-course="6"] { --accent: #71c96a; --accent-dark: #a4dda0; --accent-soft: #21362b; }
+.scratch-panel { overflow: hidden; }
+.scratch-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 4px 0 9px; }
+.scratch-symbols { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.scratch-symbols > span { margin-right: 4px; color: var(--muted); font: 8px var(--mono); text-transform: uppercase; letter-spacing: .6px; }
+.scratch-symbols button { display: grid; width: 30px; height: 29px; place-items: center; border: 1px solid var(--line); border-radius: 5px; background: var(--surface-2); color: var(--ink-2); cursor: pointer; font: 13px var(--mono); }
+.scratch-symbols button:hover { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-dark); }
+.scratch-instructions { display: flex; flex-wrap: wrap; gap: 8px 16px; margin: 0 0 9px; color: var(--muted); font-size: 8px; }
+.scratch-instructions kbd { padding: 3px 5px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; background: var(--surface); color: var(--ink-2); font: 8px var(--mono); }
+.scratch-scroll { max-height: min(58vh, 500px); min-height: 260px; overflow: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+.manual-sheet { display: grid; width: max-content; min-width: 100%; gap: 2px; padding: 15px 17px; }
+.scratch-row { display: grid; grid-template-columns: repeat(var(--sheet-columns,64), 1.15ch); width: max-content; min-height: 1.75em; align-items: center; border-radius: 3px; }
+.scratch-row:focus-within { background: color-mix(in srgb, var(--accent) 3%, transparent); }
+.scratch-cell { width: 1.15ch; height: 1.75em; min-width: 0; margin: 0; padding: 0; border: 0; border-bottom: 1px solid transparent; border-radius: 2px 2px 0 0; outline: none; background: transparent; color: var(--ink); caret-color: transparent; font: 11px/1.6 var(--mono); text-align: center; }
+.scratch-cell:focus { border-bottom-color: var(--accent); background: var(--accent-soft); color: var(--accent-dark); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 15%, transparent); }
+.scratch-footer { display: flex; justify-content: space-between; gap: 10px; margin-top: 8px; color: var(--muted); font: 8px var(--mono); }
+@media (max-width: 760px) { .scratch-toolbar { align-items: flex-start; flex-direction: column; }.scratch-scroll { min-height: 230px; }.scratch-footer { flex-direction: column; } }
+.table-panel { overflow: hidden; }
+.table-toolbar { display: grid; gap: 9px; margin: 3px 0 8px; }
+.table-structure-actions, .table-border-actions { display: flex; flex-wrap: wrap; align-items: end; gap: 5px; }
+.table-structure-actions .small-action, .table-border-actions .small-action, .table-selection-hint .small-action { min-height: 29px; }
+.table-border-actions { padding-top: 8px; border-top: 1px solid var(--line); }
+.table-border-actions label { display: grid; gap: 4px; color: var(--muted); font: 7px var(--mono); }
+.table-border-actions select { height: 29px; min-width: 92px; padding: 0 7px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); color: var(--ink-2); font: 8px var(--sans); }
+.table-border-actions label:nth-child(2) select { min-width: 68px; }
+.table-border-actions label:nth-child(3) select { min-width: 94px; }
+.table-selection-hint { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 8px 0; color: var(--muted); font-size: 8px; }
+.editable-table-scroll { max-height: min(58vh, 520px); overflow: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+.editable-table { width: 100%; table-layout: auto; border-collapse: separate; border-spacing: 1px; color: var(--ink); }
+.table-cell { min-width: 76px; min-height: 43px; padding: 9px 10px; vertical-align: top; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--surface); color: var(--ink); font: 10px/1.6 var(--sans); outline: 0; }
+.table-cell:focus { position: relative; z-index: 1; outline: 2px solid var(--accent); outline-offset: -2px; }
+.table-cell.in-selection:not(:focus) { background: color-mix(in srgb, var(--accent) 8%, var(--surface)); }
+@media (max-width: 760px) { .table-selection-hint { align-items: flex-start; flex-direction: column; }.table-border-actions select { min-width: 80px; } }
+.sheet-size-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 7px; margin: 0 0 10px; padding: 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface-2); }
+.sheet-size-controls label, .sheet-mark-toolbar label { display: grid; gap: 4px; color: var(--muted); font: 7px var(--mono); }
+.sheet-size-controls input, .sheet-mark-toolbar select { height: 29px; min-width: 76px; padding: 0 7px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); color: var(--ink); font: 9px var(--mono); }
+.sheet-size-controls label input { width: 76px; }
+.sheet-size-controls > span { margin-left: auto; padding-bottom: 7px; color: var(--muted); font-size: 8px; }
+.scratch-actions { display: flex; flex-wrap: wrap; gap: 5px; }
+.sheet-mark-toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: 5px; margin: 0 0 9px; padding: 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface-2); }
+.sheet-mark-toolbar > span:first-child { align-self: center; margin: 0 5px 0 0; color: var(--muted); font: 7px var(--mono); text-transform: uppercase; }
+.sheet-mark-toolbar > span:last-child { align-self: center; margin-left: auto; color: var(--ink-2); font: 8px var(--mono); }
+.sheet-mark-toolbar button { min-height: 28px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); color: var(--ink-2); cursor: pointer; font-size: 8px; }
+.sheet-mark-toolbar button:hover { border-color: var(--accent); color: var(--accent-dark); }
+.scratch-cell.sheet-selected { background-color: color-mix(in srgb, var(--blue) 13%, var(--surface)); }
+.scratch-cell.sheet-selected:focus { background-color: var(--accent-soft); }
+.scratch-cell.sheet-edge-top { border-top: var(--sheet-mark-width,1px) var(--sheet-mark-style,solid) var(--sheet-mark-color,var(--accent)); }
+.scratch-cell.sheet-edge-bottom { border-bottom: var(--sheet-mark-width,1px) var(--sheet-mark-style,solid) var(--sheet-mark-color,var(--accent)); }
+.scratch-cell.sheet-edge-left { border-left: var(--sheet-mark-width,1px) var(--sheet-mark-style,solid) var(--sheet-mark-color,var(--accent)); }
+.scratch-cell.sheet-edge-right { border-right: var(--sheet-mark-width,1px) var(--sheet-mark-style,solid) var(--sheet-mark-color,var(--accent)); }
+.scratch-cell.sheet-strike { background-image: linear-gradient(transparent calc(50% - 1px), var(--sheet-mark-color,var(--accent)) 50%, transparent calc(50% + 1px)); }
+.scratch-cell.sheet-strike:focus { background-image: linear-gradient(transparent calc(50% - 1px), var(--sheet-mark-color,var(--accent)) 50%, transparent calc(50% + 1px)); }
+@media (max-width: 760px) { .sheet-size-controls > span { width: 100%; margin-left: 0; }.scratch-actions { width: 100%; }#sheet-selection-status { width: 100%; margin: 4px 0 0 !important; } }
+.math-work{display:grid;gap:9px;margin-top:12px}.math-step{display:grid;grid-template-columns:38px minmax(0,1fr);align-items:start;gap:12px;padding:14px 16px;border:1px solid var(--line);border-radius:8px;background:var(--surface-2);box-shadow:0 2px 5px color-mix(in srgb,var(--ink) 5%,transparent)}.math-step-number{display:grid;place-items:center;width:32px;height:32px;border:1px solid var(--line-strong);border-radius:50%;background:var(--surface);color:var(--accent-dark);font:700 11px var(--mono)}.math-equation{color:var(--ink);font:600 16px/1.55 "Cambria Math","STIX Two Math",ui-monospace,monospace;overflow-wrap:anywhere}.math-explanation{margin:5px 0 0;color:var(--muted);font-size:11px;line-height:1.65}.step-explanation{padding:18px}.step-explanation h3{font-size:10px;margin-bottom:9px}@media(max-width:650px){.math-step{grid-template-columns:28px minmax(0,1fr);gap:9px;padding:11px}.math-step-number{width:26px;height:26px;font-size:9px}.math-equation{font-size:14px}.math-explanation{font-size:10px}}
